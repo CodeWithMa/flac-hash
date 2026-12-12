@@ -307,7 +307,11 @@ func (r lookupReport) writeText(w io.Writer) error {
 	for _, d := range r.Directories {
 		_, _ = fmt.Fprintf(tw, "%s\n", d.Path)
 		for _, m := range d.Releases {
-			_, _ = fmt.Fprintf(tw, "  %d of %d files match release %s\n", m.Files, m.Of, describe(m.Release, m.ReleaseMBID))
+			verb := "match"
+			if m.Files == 1 {
+				verb = "matches"
+			}
+			_, _ = fmt.Fprintf(tw, "  %d of %s %s release %s\n", m.Files, nouns(m.Of, "file"), verb, describe(m.Release, m.ReleaseMBID))
 		}
 		if len(d.Releases) == 0 {
 			_, _ = fmt.Fprintf(tw, "  no file matches a release\n")
@@ -336,7 +340,7 @@ func (r lookupReport) writeText(w io.Writer) error {
 		}
 	}
 	s := r.Summary
-	_, _ = fmt.Fprintf(tw, "%d files: %d known, %d unknown, %d skipped\n", s.Files, s.Known, s.Unknown, s.Skipped)
+	_, _ = fmt.Fprintf(tw, "%s: %d known, %d unknown, %d skipped\n", nouns(s.Files, "file"), s.Known, s.Unknown, s.Skipped)
 	return tw.Flush()
 }
 

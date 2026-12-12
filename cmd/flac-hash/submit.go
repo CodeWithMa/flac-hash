@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -178,6 +179,9 @@ func submitCommand(ctx context.Context, args []string, getenv func(string) strin
 	}
 
 	if !*dry {
+		if len(requests) > 0 {
+			warnClearText(client, stderr)
+		}
 		p := newProgress(stderr, "submitted groups", len(requests))
 		for _, req := range requests {
 			g := &r.Directories[req.dir].Groups[req.group]
@@ -272,6 +276,21 @@ func haveNo(n int) string {
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 	return strings.TrimSpace(line)
+}
+
+// warnClearText warns when the API key would go over plain http to another
+// machine. It does not refuse, because on a home network that can be what
+// the operator chose.
+func warnClearText(c *api.Client, stderr io.Writer) {
+	if c.Key == "" || c.Base.Scheme != "http" {
+		return
+	}
+	host := c.Base.Hostname()
+	if ip, err := netip.ParseAddr(host); host == "localhost" || (err == nil && ip.IsLoopback()) {
+		return
+	}
+	_, _ = fmt.Fprintf(stderr, "flac-hash: warning: the API key is sent unencrypted over http:// to %s, "+
+		"so anyone who can see that traffic can read and reuse it; use an https:// server URL unless you trust the network\n", c.Base.Host)
 }
 
 // explain turns the server's answers to a bad key into advice.

@@ -1,0 +1,464 @@
+# The flac-hash HTTP API. internal/server/openapi_test.go checks that the
+# routes here are the routes the server registers, and runs every example
+# request against the real handler. Keep to the YAML that test reads: block
+# mappings and sequences, plain or quoted scalars, block scalars, and JSON
+# written on one line for lists and example values.
+openapi: 3.1.0
+info:
+  title: flac-hash
+  version: 0.1.0
+  license:
+    name: GPL-2.0-only
+    identifier: GPL-2.0-only
+  description: |
+    Identify music by the MD5 checksum in a FLAC file's STREAMINFO block and
+    map it to MusicBrainz IDs.
+
+    All bodies are JSON. Requests must be sent as application/json, must not
+    hold unknown fields or anything after the JSON value, and are capped in
+    size: 516,096 bytes for a lookup and 1,028,096 bytes for a submission.
+    An MD5 is 32 lowercase hex digits and never all zero. An MBID is a
+    hyphenated lowercase UUID and never the nil UUID.
+
+    Lookups are anonymous and rate limited per client address, charged one
+    token per item. Submissions are rate limited per API key, charged one
+    token per track. A refused request gets 429 with Retry-After in seconds.
+    The server keeps limits in memory only and never stores or logs client
+    addresses.
+
+    First and last seen are UTC calendar dates. No response names or
+    identifies a submitter.
+paths:
+  /v1/lookup:
+    post:
+      operationId: lookup
+      summary: Look up to 1000 checksums at once
+      description: |
+        Each item is a bare MD5, which matches every audio stream with that
+        checksum, or a full identity, which matches at most one. Give all of
+        sample_rate, bits_per_sample, channels and total_samples or none.
+        There is one result per item, in the same order, duplicates
+        included. An unknown checksum gets an empty match list.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LookupRequest'
+            examples:
+              bulk:
+                summary: A bare MD5, a full identity and an unknown MD5
+                value: {"items": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687"}, {"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100, "bits_per_sample": 16, "channels": 2, "total_samples": 10431000}, {"md5": "d41d8cd98f00b204e9800998ecf8427e"}]}
+              partial-identity:
+                summary: An identity with some stream fields left out
+                value: {"items": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687"}, {"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100}]}
+      responses:
+        '200':
+          description: One result per item, in request order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LookupResponse'
+              examples:
+                bulk:
+                  value: {"results": [{"matches": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100, "bits_per_sample": 16, "channels": 2, "total_samples": 10431000, "associations": [{"recording_mbid": "b1a9c0e9-d987-4042-ae91-78d6a3267d69", "release_mbid": "4e304316-386d-3409-af2e-78857eec5cfe", "track_mbid": "e8a5c5e2-3a4a-4b0e-9b5c-1f0d2f6b0c7a", "submitters": 1, "first_seen": "2026-12-12", "last_seen": "2026-12-12"}], "associations_truncated": false}], "matches_truncated": false}, {"matches": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100, "bits_per_sample": 16, "channels": 2, "total_samples": 10431000, "associations": [{"recording_mbid": "b1a9c0e9-d987-4042-ae91-78d6a3267d69", "release_mbid": "4e304316-386d-3409-af2e-78857eec5cfe", "track_mbid": "e8a5c5e2-3a4a-4b0e-9b5c-1f0d2f6b0c7a", "submitters": 1, "first_seen": "2026-12-12", "last_seen": "2026-12-12"}], "associations_truncated": false}], "matches_truncated": false}, {"matches": [], "matches_truncated": false}]}
+        '400':
+          description: |
+            The request is malformed or invalid: malformed_json, unknown_field,
+            missing_field, invalid_md5, unset_md5, incomplete_identity,
+            invalid_identity, invalid_mbid, too_many_items or empty_group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                partial-identity:
+                  value: {"error": {"code": "incomplete_identity", "message": "give md5, sample_rate, bits_per_sample, channels and total_samples together", "path": "/items/1"}}
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/LookupTimeout'
+  /v1/audio/{md5}:
+    get:
+      operationId: getAudio
+      summary: Look up one bare MD5
+      description: The same answer as one bare-MD5 item of POST /v1/lookup.
+      parameters:
+        - name: md5
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/MD5'
+          examples:
+            known:
+              value: 9b1ee0e0d1c1f3d4a8f7e2c3b4a59687
+            unknown:
+              value: d41d8cd98f00b204e9800998ecf8427e
+            unset:
+              value: '00000000000000000000000000000000'
+      responses:
+        '200':
+          description: The audio with this MD5, if any.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Result'
+              examples:
+                known:
+                  value: {"matches": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100, "bits_per_sample": 16, "channels": 2, "total_samples": 10431000, "associations": [{"recording_mbid": "b1a9c0e9-d987-4042-ae91-78d6a3267d69", "release_mbid": "4e304316-386d-3409-af2e-78857eec5cfe", "track_mbid": "e8a5c5e2-3a4a-4b0e-9b5c-1f0d2f6b0c7a", "submitters": 1, "first_seen": "2026-12-12", "last_seen": "2026-12-12"}], "associations_truncated": false}], "matches_truncated": false}
+                unknown:
+                  value: {"matches": [], "matches_truncated": false}
+        '400':
+          description: |
+            The request is malformed or invalid: malformed_json, unknown_field,
+            missing_field, invalid_md5, unset_md5, incomplete_identity,
+            invalid_identity, invalid_mbid, too_many_items or empty_group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unset:
+                  value: {"error": {"code": "unset_md5", "message": "an all-zero md5 means the encoder did not set it"}}
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/LookupTimeout'
+  /v1/submissions:
+    post:
+      operationId: submit
+      summary: Submit one group of up to 1000 tracks
+      description: |
+        A group is the tracks sent together, such as one album directory, in
+        order. Sending the same group again with the same key changes
+        nothing and answers 200 with created false. dropped_claims counts
+        the group's associations that were stored as history but not
+        counted, because this key already reported 8 associations for that
+        audio.
+
+        Needs Authorization: Bearer with an API key, unless the server runs
+        with -require-key=false; then a request without the header is
+        credited to one built-in anonymous submitter and rate limited by
+        client address. A key that is sent is always checked.
+      security:
+        - apiKey: []
+        - {}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmissionRequest'
+            examples:
+              bare-md5:
+                summary: A track without its stream parameters
+                value: {"tracks": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "recording_mbid": "b1a9c0e9-d987-4042-ae91-78d6a3267d69"}]}
+              missing-recording:
+                summary: A track without its recording
+                value: {"tracks": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100, "bits_per_sample": 16, "channels": 2, "total_samples": 10431000}]}
+              new-group:
+                summary: A group sent for the first time
+                value: {"tracks": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100, "bits_per_sample": 16, "channels": 2, "total_samples": 10431000, "recording_mbid": "b1a9c0e9-d987-4042-ae91-78d6a3267d69", "release_mbid": "4e304316-386d-3409-af2e-78857eec5cfe", "track_mbid": "e8a5c5e2-3a4a-4b0e-9b5c-1f0d2f6b0c7a"}]}
+              repeated-group:
+                summary: The same group sent again
+                value: {"tracks": [{"md5": "9b1ee0e0d1c1f3d4a8f7e2c3b4a59687", "sample_rate": 44100, "bits_per_sample": 16, "channels": 2, "total_samples": 10431000, "recording_mbid": "b1a9c0e9-d987-4042-ae91-78d6a3267d69", "release_mbid": "4e304316-386d-3409-af2e-78857eec5cfe", "track_mbid": "e8a5c5e2-3a4a-4b0e-9b5c-1f0d2f6b0c7a"}]}
+      responses:
+        '201':
+          description: The group was new and is stored.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResponse'
+              examples:
+                new-group:
+                  value: {"created": true, "dropped_claims": 0}
+        '200':
+          description: This key already sent this exact group; nothing changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionResponse'
+              examples:
+                repeated-group:
+                  value: {"created": false, "dropped_claims": 0}
+        '400':
+          description: |
+            The request is malformed or invalid: malformed_json, unknown_field,
+            missing_field, invalid_md5, unset_md5, incomplete_identity,
+            invalid_identity, invalid_mbid, too_many_items or empty_group.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                bare-md5:
+                  value: {"error": {"code": "incomplete_identity", "message": "give md5, sample_rate, bits_per_sample, channels and total_samples together", "path": "/tracks/0"}}
+                missing-recording:
+                  value: {"error": {"code": "missing_field", "message": "recording_mbid is required", "path": "/tracks/0/recording_mbid"}}
+        '401':
+          description: The API key is missing, malformed, unknown or disabled.
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+                const: Bearer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missing-key:
+                  value: {"error": {"code": "missing_api_key", "message": "submissions need an API key in an Authorization: Bearer header"}}
+                invalid-key:
+                  value: {"error": {"code": "invalid_api_key", "message": "unknown or disabled API key"}}
+        '413':
+          $ref: '#/components/responses/TooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /healthz:
+    get:
+      operationId: health
+      summary: Check that the server can reach its database
+      responses:
+        '200':
+          description: The database answered.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: ["status"]
+                properties:
+                  status:
+                    const: ok
+              examples:
+                ok:
+                  value: {"status": "ok"}
+        '503':
+          description: The database did not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                down:
+                  value: {"error": {"code": "database_unavailable", "message": "the database is unavailable"}}
+components:
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+      description: An API key minted by an operator with flac-hashd submitter create.
+  schemas:
+    MD5:
+      type: string
+      pattern: '^[0-9a-f]{32}$'
+      not:
+        const: '00000000000000000000000000000000'
+      description: The STREAMINFO MD5, 32 lowercase hex digits, never all zero.
+    MBID:
+      type: string
+      pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+      not:
+        const: 00000000-0000-0000-0000-000000000000
+      description: A MusicBrainz ID, a hyphenated lowercase UUID. Only its format is checked.
+    SampleRate:
+      type: integer
+      minimum: 1
+      maximum: 1048575
+    BitsPerSample:
+      type: integer
+      minimum: 4
+      maximum: 32
+    Channels:
+      type: integer
+      minimum: 1
+      maximum: 8
+    TotalSamples:
+      type: integer
+      minimum: 1
+      maximum: 68719476735
+    Identity:
+      type: object
+      description: One audio stream. Two files carry the same audio exactly when all five fields are equal.
+      required: ["md5", "sample_rate", "bits_per_sample", "channels", "total_samples"]
+      properties:
+        md5:
+          $ref: '#/components/schemas/MD5'
+        sample_rate:
+          $ref: '#/components/schemas/SampleRate'
+        bits_per_sample:
+          $ref: '#/components/schemas/BitsPerSample'
+        channels:
+          $ref: '#/components/schemas/Channels'
+        total_samples:
+          $ref: '#/components/schemas/TotalSamples'
+    LookupItem:
+      oneOf:
+        - type: object
+          title: Bare MD5
+          additionalProperties: false
+          required: ["md5"]
+          properties:
+            md5:
+              $ref: '#/components/schemas/MD5'
+        - $ref: '#/components/schemas/Identity'
+          title: Full identity
+          unevaluatedProperties: false
+    LookupRequest:
+      type: object
+      additionalProperties: false
+      required: ["items"]
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/LookupItem'
+    LookupResponse:
+      type: object
+      required: ["results"]
+      properties:
+        results:
+          type: array
+          description: One result per request item, in request order.
+          items:
+            $ref: '#/components/schemas/Result'
+    Result:
+      type: object
+      required: ["matches", "matches_truncated"]
+      properties:
+        matches:
+          type: array
+          maxItems: 20
+          description: The matching audio, the one with the most submitters first.
+          items:
+            $ref: '#/components/schemas/Match'
+        matches_truncated:
+          type: boolean
+          description: More than 20 audio streams matched and the rest were left out.
+    Match:
+      allOf:
+        - $ref: '#/components/schemas/Identity'
+        - type: object
+          required: ["associations", "associations_truncated"]
+          properties:
+            associations:
+              type: array
+              maxItems: 50
+              description: The associations reported for this audio, the one with the most submitters first.
+              items:
+                $ref: '#/components/schemas/Association'
+            associations_truncated:
+              type: boolean
+              description: More than 50 associations exist and the rest were left out.
+    Association:
+      type: object
+      required: ["recording_mbid", "release_mbid", "track_mbid", "submitters", "first_seen", "last_seen"]
+      properties:
+        recording_mbid:
+          $ref: '#/components/schemas/MBID'
+        release_mbid:
+          oneOf: [{"$ref": "#/components/schemas/MBID"}, {"type": "null"}]
+        track_mbid:
+          oneOf: [{"$ref": "#/components/schemas/MBID"}, {"type": "null"}]
+        submitters:
+          type: integer
+          minimum: 1
+          description: How many distinct submitters reported this association.
+        first_seen:
+          type: string
+          format: date
+          description: The UTC date it was first reported.
+        last_seen:
+          type: string
+          format: date
+          description: The UTC date it was last reported.
+    SubmissionRequest:
+      type: object
+      additionalProperties: false
+      required: ["tracks"]
+      properties:
+        tracks:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/Track'
+    Track:
+      allOf:
+        - $ref: '#/components/schemas/Identity'
+        - type: object
+          required: ["recording_mbid"]
+          properties:
+            recording_mbid:
+              $ref: '#/components/schemas/MBID'
+            release_mbid:
+              oneOf: [{"$ref": "#/components/schemas/MBID"}, {"type": "null"}]
+            track_mbid:
+              oneOf: [{"$ref": "#/components/schemas/MBID"}, {"type": "null"}]
+      unevaluatedProperties: false
+    SubmissionResponse:
+      type: object
+      required: ["created", "dropped_claims"]
+      properties:
+        created:
+          type: boolean
+          description: False when this key had already sent this exact group.
+        dropped_claims:
+          type: integer
+          minimum: 0
+    ErrorResponse:
+      type: object
+      required: ["error"]
+      properties:
+        error:
+          type: object
+          required: ["code", "message"]
+          properties:
+            code:
+              type: string
+              description: Stable and meant for programs.
+              enum: ["malformed_json", "unknown_field", "missing_field", "invalid_md5", "unset_md5", "incomplete_identity", "invalid_identity", "invalid_mbid", "too_many_items", "empty_group", "missing_api_key", "invalid_api_key", "not_found", "method_not_allowed", "body_too_large", "unsupported_media_type", "rate_limited", "lookup_timeout", "database_unavailable", "internal_error"]
+            message:
+              type: string
+              description: For people; may change.
+            path:
+              type: string
+              description: A JSON Pointer to the offending value in the request body, when there is one.
+  responses:
+    TooLarge:
+      description: The body exceeds the size cap (body_too_large).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    UnsupportedMediaType:
+      description: The body is not application/json (unsupported_media_type).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimited:
+      description: The client's rate limit is used up (rate_limited).
+      headers:
+        Retry-After:
+          description: Seconds until the request would be allowed.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    LookupTimeout:
+      description: The lookup took longer than the server allows (lookup_timeout).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'

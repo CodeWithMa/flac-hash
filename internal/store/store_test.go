@@ -23,7 +23,7 @@ func newStore(t *testing.T) (*store.Store, *pgxpool.Pool) {
 	if err := store.Migrate(context.Background(), pool); err != nil {
 		t.Fatal(err)
 	}
-	return store.New(pool), pool
+	return store.New(pool, store.Options{}), pool
 }
 
 func md5Of(s string) model.MD5 {
@@ -63,14 +63,19 @@ func submitter(t *testing.T, s *store.Store, name string) store.SubmitterID {
 
 func submit(t *testing.T, s *store.Store, who store.SubmitterID, group ...store.Observation) bool {
 	t.Helper()
-	created, err := s.Submit(context.Background(), who, group)
+	return submitCounting(t, s, who, group...).Created
+}
+
+func submitCounting(t *testing.T, s *store.Store, who store.SubmitterID, group ...store.Observation) store.SubmitResult {
+	t.Helper()
+	res, err := s.Submit(context.Background(), who, group)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return created
+	return res
 }
 
-func lookup(t *testing.T, s *store.Store, queries ...store.Query) [][]store.Match {
+func lookup(t *testing.T, s *store.Store, queries ...store.Query) []store.Result {
 	t.Helper()
 	res, err := s.Lookup(context.Background(), queries)
 	if err != nil {
@@ -86,7 +91,7 @@ func lookup(t *testing.T, s *store.Store, queries ...store.Query) [][]store.Matc
 // when it does not match.
 func associations(t *testing.T, s *store.Store, id model.Identity) []store.Association {
 	t.Helper()
-	res := lookup(t, s, store.QueryIdentity(id))[0]
+	res := lookup(t, s, store.QueryIdentity(id))[0].Matches
 	switch len(res) {
 	case 0:
 		return nil
@@ -214,17 +219,20 @@ func TestSameMD5DifferentParametersAreDifferentAudio(t *testing.T) {
 
 	res := lookup(t, s, store.QueryMD5(m), store.QueryIdentity(hiRes))
 	var bare []model.Identity
-	for _, match := range res[0] {
+	for _, match := range res[0].Matches {
 		bare = append(bare, match.Audio)
 	}
 	if want := []model.Identity{cd, longer, hiRes}; fmt.Sprint(bare) != fmt.Sprint(want) {
 		// Ordered by sample rate, then the other parameters.
 		t.Errorf("bare MD5 matched %v, want %v", bare, want)
 	}
-	if len(res[1]) != 1 || res[1][0].Audio != hiRes {
-		t.Fatalf("identity lookup matched %+v, want only %v", res[1], hiRes)
+	if got := res[1].Matches; len(got) != 1 || got[0].Audio != hiRes {
+		t.Fatalf("identity lookup matched %+v, want only %v", got, hiRes)
 	}
-	wantAssociations(t, res[1][0].Associations, []assoc{{"hires", "-", "-", 1}}, "hires")
+	wantAssociations(t, res[1].Matches[0].Associations, []assoc{{"hires", "-", "-", 1}}, "hires")
+	if res[0].Truncated || res[1].Truncated || res[1].Matches[0].Truncated {
+		t.Errorf("results under the caps marked truncated: %+v", res)
+	}
 }
 
 func TestBulkLookupKeepsInputOrder(t *testing.T) {
@@ -259,7 +267,8 @@ func TestBulkLookupKeepsInputOrder(t *testing.T) {
 		}
 	}
 	res := lookup(t, s, queries...)
-	for i, matches := range res {
+	for i, r := range res {
+		matches := r.Matches
 		var got string
 		switch len(matches) {
 		case 0:
@@ -451,11 +460,21 @@ func TestDisabledSubmittersStopCounting(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantAssociations(t, associations(t, s, x), []assoc{{"real", "-", "-", 2}}, "real")
-	if got := lookup(t, s, store.QueryMD5(only.MD5()))[0]; len(got) != 0 {
+	if got := lookup(t, s, store.QueryMD5(only.MD5()))[0].Matches; len(got) != 0 {
 		t.Errorf("audio known only from a disabled submitter matched %+v", got)
 	}
 	if got := rowCounts(t, pool); got != rows {
 		t.Errorf("rows after disable = %v, want %v unchanged", got, rows)
+	}
+
+	for who, name := range map[store.SubmitterID]string{spammer: "disabled", spammer + 1000: "unknown"} {
+		_, err := s.Submit(ctx, who, []store.Observation{{Audio: x, Recording: mbidOf("more spam")}})
+		if !errors.Is(err, store.ErrUnauthorized) {
+			t.Errorf("Submit by %s submitter error = %v, want ErrUnauthorized", name, err)
+		}
+	}
+	if got := rowCounts(t, pool); got != rows {
+		t.Errorf("rows after refused submits = %v, want %v unchanged", got, rows)
 	}
 }
 
@@ -511,6 +530,12 @@ func TestCheckConstraintsRejectRawRows(t *testing.T) {
 	ctx := context.Background()
 	_, pool := newStore(t)
 	md5 := md5Of("x")
+	nilUUID, realUUID := "00000000-0000-0000-0000-000000000000", mbidOf("R").String()
+	insertAssociation := func(recording any, release, track any) error {
+		_, err := pool.Exec(ctx, "INSERT INTO association (recording_mbid, release_mbid, track_mbid) VALUES ($1, $2, $3)",
+			recording, release, track)
+		return err
+	}
 	insertAudio := func(md5 []byte, rate, bps, ch int, samples int64) error {
 		_, err := pool.Exec(ctx, `INSERT INTO audio (md5, sample_rate, bits_per_sample, channels, total_samples)
 			VALUES ($1, $2, $3, $4, $5)`, md5, rate, bps, ch, samples)
@@ -537,15 +562,9 @@ func TestCheckConstraintsRejectRawRows(t *testing.T) {
 			_, err := pool.Exec(ctx, "INSERT INTO submitter (name, key_hash) VALUES ('x', '\\x00')")
 			return err
 		}(),
-		"nil recording": func() error {
-			_, err := pool.Exec(ctx, `
-				WITH u AS (INSERT INTO submitter (name, key_hash) VALUES ('x', $1) RETURNING id),
-				     s AS (INSERT INTO submission (submitter_id, content_hash) SELECT id, $1 FROM u RETURNING id)
-				INSERT INTO observation (submission_id, submitter_id, position, audio_id, recording_mbid)
-				SELECT s.id, (SELECT id FROM u), 0, (SELECT min(id) FROM audio), '00000000-0000-0000-0000-000000000000' FROM s`,
-				make([]byte, 32))
-			return err
-		}(),
+		"nil recording": insertAssociation(nilUUID, nil, nil),
+		"nil release":   insertAssociation(realUUID, nilUUID, nil),
+		"nil track":     insertAssociation(realUUID, nil, nilUUID),
 	} {
 		var pgErr *pgconn.PgError
 		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
@@ -567,24 +586,23 @@ func TestLookupTimesAreServerTimes(t *testing.T) {
 	}
 }
 
-func TestObservationSubmitterMustMatchItsSubmission(t *testing.T) {
+func TestAbsentIDsAreEqualInAssociations(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	s, pool := newStore(t)
-	alice := submitter(t, s, "alice")
-	mallory := submitter(t, s, "mallory")
-	x := identity(t, md5Of("x"), 44100, 10)
-	submit(t, s, alice, store.Observation{Audio: x, Recording: mbidOf("R")})
-	insert := func(who store.SubmitterID) error {
-		_, err := pool.Exec(ctx, `INSERT INTO observation (submission_id, submitter_id, position, audio_id, recording_mbid)
-			SELECT submission_id, $1, 1, audio_id, recording_mbid FROM observation`, who)
+	_, pool := newStore(t)
+	r, l := mbidOf("R").String(), mbidOf("L").String()
+	insert := func(release, track any) error {
+		_, err := pool.Exec(ctx, "INSERT INTO association (recording_mbid, release_mbid, track_mbid) VALUES ($1, $2, $3)",
+			r, release, track)
 		return err
 	}
-	var pgErr *pgconn.PgError
-	if err := insert(mallory); !errors.As(err, &pgErr) || pgErr.Code != "23503" {
-		t.Errorf("observation credited to another submitter: error = %v, want foreign_key_violation (23503)", err)
-	}
-	if err := insert(alice); err != nil {
-		t.Errorf("observation credited to its own submitter rejected: %v", err)
+	for _, a := range [][2]any{{nil, nil}, {l, nil}, {nil, l}, {l, l}} {
+		if err := insert(a[0], a[1]); err != nil {
+			t.Fatalf("first association %v rejected: %v", a, err)
+		}
+		var pgErr *pgconn.PgError
+		if err := insert(a[0], a[1]); !errors.As(err, &pgErr) || pgErr.Code != "23505" {
+			t.Errorf("duplicate association %v: error = %v, want unique_violation (23505)", a, err)
+		}
 	}
 }

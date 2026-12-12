@@ -1,5 +1,5 @@
 -- A submitter authenticates with an API key. Only the SHA-256 of the key is
--- stored. A disabled submitter's observations stop counting in lookups.
+-- stored. A disabled submitter's claims stop counting in lookups.
 CREATE TABLE submitter (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	name text NOT NULL,
@@ -22,6 +22,26 @@ CREATE TABLE audio (
 	UNIQUE (md5, sample_rate, bits_per_sample, channels, total_samples) INCLUDE (id)
 );
 
+-- One distinct (recording, release, track). Absent IDs are NULL, and the
+-- unique index maps NULL to the nil UUID, which the checks keep out of real
+-- values. That makes absent IDs equal for uniqueness, like NULLS NOT DISTINCT,
+-- and unlike NULLS NOT DISTINCT it lets an equality join find a row by index.
+CREATE TABLE association (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	recording_mbid uuid NOT NULL
+		CHECK (recording_mbid <> '00000000-0000-0000-0000-000000000000'),
+	release_mbid uuid
+		CHECK (release_mbid <> '00000000-0000-0000-0000-000000000000'),
+	track_mbid uuid
+		CHECK (track_mbid <> '00000000-0000-0000-0000-000000000000')
+);
+
+CREATE UNIQUE INDEX association_key ON association (
+	recording_mbid,
+	coalesce(release_mbid, '00000000-0000-0000-0000-000000000000'),
+	coalesce(track_mbid, '00000000-0000-0000-0000-000000000000')
+) INCLUDE (id);
+
 -- One group of tracks sent together, such as one directory. content_hash
 -- covers the whole ordered group, so a resubmission conflicts and is skipped.
 CREATE TABLE submission (
@@ -29,31 +49,29 @@ CREATE TABLE submission (
 	submitter_id bigint NOT NULL REFERENCES submitter,
 	content_hash bytea NOT NULL CHECK (octet_length(content_hash) = 32),
 	created_at timestamptz NOT NULL DEFAULT now(),
-	UNIQUE (submitter_id, content_hash),
-	-- Target of observation's composite foreign key.
-	UNIQUE (id, submitter_id)
+	UNIQUE (submitter_id, content_hash)
 );
 
--- One track of a submission: the audio at this position is this recording,
--- optionally on this release as this track. Rows are never updated.
--- submitter_id and created_at copy the submission's, which never change, so
--- lookups need not join submission. The composite foreign key keeps
--- submitter_id equal to the submission's; created_at is the same transaction's
--- now().
+-- One track of a submission: the audio at this position has this
+-- association. Append-only history; lookups never read it.
 CREATE TABLE observation (
-	submission_id bigint NOT NULL,
-	submitter_id bigint NOT NULL,
-	created_at timestamptz NOT NULL DEFAULT now(),
+	submission_id bigint NOT NULL REFERENCES submission,
 	position integer NOT NULL CHECK (position >= 0),
 	audio_id bigint NOT NULL REFERENCES audio,
-	recording_mbid uuid NOT NULL
-		CHECK (recording_mbid <> '00000000-0000-0000-0000-000000000000'),
-	release_mbid uuid
-		CHECK (release_mbid <> '00000000-0000-0000-0000-000000000000'),
-	track_mbid uuid
-		CHECK (track_mbid <> '00000000-0000-0000-0000-000000000000'),
-	PRIMARY KEY (submission_id, position),
-	FOREIGN KEY (submission_id, submitter_id) REFERENCES submission (id, submitter_id)
+	association_id bigint NOT NULL REFERENCES association,
+	PRIMARY KEY (submission_id, position)
 );
 
-CREATE INDEX observation_audio_id ON observation (audio_id);
+-- What lookups read: this submitter has reported this association for this
+-- audio, first and last at these times. Derived from submission and
+-- observation, and rebuilt from them by Store.RebuildClaims. Submit caps the
+-- associations one submitter holds for one audio, so one submitter adds a
+-- bounded number of rows to any audio's lookup.
+CREATE TABLE claim (
+	audio_id bigint NOT NULL REFERENCES audio,
+	submitter_id bigint NOT NULL REFERENCES submitter,
+	association_id bigint NOT NULL REFERENCES association,
+	first_seen timestamptz NOT NULL,
+	last_seen timestamptz NOT NULL,
+	PRIMARY KEY (audio_id, submitter_id, association_id)
+);

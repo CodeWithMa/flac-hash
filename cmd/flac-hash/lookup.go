@@ -207,11 +207,13 @@ func agreement(files []lookupFile) []releaseMatch {
 	return out
 }
 
-// resolver names the MBIDs of associations through MusicBrainz. Releases
-// are fetched with their recordings, so one request names a whole album; a
-// recording is fetched alone only when no fetched release names it. After
-// the first failure other than not-found it stops asking, warns once, and
-// leaves the remaining names null.
+// resolver names the MBIDs of associations through MusicBrainz. A release
+// is fetched with its tracks, so one request names a whole album; a track is
+// matched by its track MBID, which survives a later merge of its recording,
+// and else by its recording MBID. A recording is fetched alone only when its
+// association has no release or the release could not be fetched. After the
+// first failure other than not-found it stops asking, warns once, and leaves
+// the remaining names null.
 type resolver struct {
 	mb     *musicbrainz.Client
 	stderr io.Writer
@@ -219,19 +221,22 @@ type resolver struct {
 }
 
 func (r *resolver) name(ctx context.Context, dirs []lookupDir) {
-	var releaseIDs, recordingIDs []string
+	var all []*association
 	for _, d := range dirs {
 		for _, f := range d.Files {
-			for _, a := range f.Associations {
-				if a.ReleaseMBID != nil {
-					releaseIDs = append(releaseIDs, *a.ReleaseMBID)
-				}
-				recordingIDs = append(recordingIDs, a.RecordingMBID)
+			for i := range f.Associations {
+				all = append(all, &f.Associations[i])
 			}
 		}
 	}
-	slices.Sort(releaseIDs)
-	releaseIDs = slices.Compact(releaseIDs)
+
+	var releaseIDs []string
+	for _, a := range all {
+		if a.ReleaseMBID != nil {
+			releaseIDs = append(releaseIDs, *a.ReleaseMBID)
+		}
+	}
+	releaseIDs = sortedUnique(releaseIDs)
 	releases := map[string]musicbrainz.Release{}
 	p := newProgress(r.stderr, "named releases", len(releaseIDs))
 	for _, id := range releaseIDs {
@@ -241,44 +246,42 @@ func (r *resolver) name(ctx context.Context, dirs []lookupDir) {
 		p.add(1)
 	}
 
-	recordings := map[string]musicbrainz.Recording{}
-	for _, rel := range releases {
-		for id, rec := range rel.Recordings {
-			if _, ok := recordings[id]; !ok {
-				recordings[id] = rec
-			}
+	var alone []*association
+	for _, a := range all {
+		rel, ok := musicbrainz.Release{}, false
+		if a.ReleaseMBID != nil {
+			rel, ok = releases[*a.ReleaseMBID]
 		}
-	}
-	slices.Sort(recordingIDs)
-	recordingIDs = slices.Compact(recordingIDs)
-	for _, id := range recordingIDs {
-		if _, ok := recordings[id]; ok {
+		if !ok {
+			alone = append(alone, a)
 			continue
 		}
+		a.Release = &name{Title: rel.Title, Artist: rel.Artist}
+		if rec, ok := rel.Track(a.TrackMBID, a.RecordingMBID); ok {
+			a.Recording = &name{Title: rec.Title, Artist: rec.Artist}
+		}
+	}
+
+	var recordingIDs []string
+	for _, a := range alone {
+		recordingIDs = append(recordingIDs, a.RecordingMBID)
+	}
+	recordings := map[string]musicbrainz.Recording{}
+	for _, id := range sortedUnique(recordingIDs) {
 		if rec, ok := fetch(ctx, r, id, r.mb.Recording); ok {
 			recordings[id] = rec
 		}
 	}
-
-	for _, d := range dirs {
-		for _, f := range d.Files {
-			for i := range f.Associations {
-				a := &f.Associations[i]
-				if a.ReleaseMBID != nil {
-					if rel, ok := releases[*a.ReleaseMBID]; ok {
-						a.Release = &name{Title: rel.Title, Artist: rel.Artist}
-						if rec, ok := rel.Recordings[a.RecordingMBID]; ok {
-							a.Recording = &name{Title: rec.Title, Artist: rec.Artist}
-							continue
-						}
-					}
-				}
-				if rec, ok := recordings[a.RecordingMBID]; ok {
-					a.Recording = &name{Title: rec.Title, Artist: rec.Artist}
-				}
-			}
+	for _, a := range alone {
+		if rec, ok := recordings[a.RecordingMBID]; ok {
+			a.Recording = &name{Title: rec.Title, Artist: rec.Artist}
 		}
 	}
+}
+
+func sortedUnique(s []string) []string {
+	slices.Sort(s)
+	return slices.Compact(s)
 }
 
 // fetch gets one entity through get, unless MusicBrainz has failed before.

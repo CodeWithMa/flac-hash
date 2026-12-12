@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -248,22 +249,23 @@ func corruptAudio(t *testing.T, path string) {
 	writeFile(t, path, b)
 }
 
-// fakeMB is a MusicBrainz web service serving releases by MBID. It answers
-// 404 for anything else, or status for everything when status is set.
+// fakeMB is a MusicBrainz web service serving bodies by request path. It
+// answers 404 for anything else, or status for everything when status is
+// set.
 type fakeMB struct {
 	srv      *httptest.Server
 	mu       sync.Mutex
-	releases map[string]string
+	bodies   map[string]string
 	status   int
 	requests []*http.Request
 }
 
 func newFakeMB(t *testing.T) *fakeMB {
-	f := &fakeMB{releases: map[string]string{}}
+	f := &fakeMB{bodies: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.requests = append(f.requests, r)
-		body, ok := f.releases[strings.TrimPrefix(r.URL.Path, "/ws/2/release/")]
+		body, ok := f.bodies[r.URL.Path]
 		status := f.status
 		f.mu.Unlock()
 		switch {
@@ -285,36 +287,63 @@ func (f *fakeMB) count() int {
 	return len(f.requests)
 }
 
+type mbCredit struct {
+	Name       string `json:"name"`
+	JoinPhrase string `json:"joinphrase"`
+}
+
+type mbRecording struct {
+	ID           string     `json:"id"`
+	Title        string     `json:"title"`
+	ArtistCredit []mbCredit `json:"artist-credit"`
+}
+
 // addRelease serves a release titled title by artist, whose tracks are the
-// recordings of seeds, each titled "Track <seed>".
-func (f *fakeMB) addRelease(n int, title, artist string, seeds ...uint64) {
-	type credit struct {
-		Name       string `json:"name"`
-		JoinPhrase string `json:"joinphrase"`
-	}
-	type recording struct {
-		ID           string   `json:"id"`
-		Title        string   `json:"title"`
-		ArtistCredit []credit `json:"artist-credit"`
-	}
+// tracks and recordings of seeds, each titled "Track <seed>". A seed in
+// merged lists its track with another recording MBID, as after MusicBrainz
+// merged the tagged recording into another.
+func (f *fakeMB) addRelease(n int, title, artist string, seeds []uint64, merged ...uint64) {
 	type trackJSON struct {
-		ID        string    `json:"id"`
-		Title     string    `json:"title"`
-		Recording recording `json:"recording"`
+		ID        string      `json:"id"`
+		Title     string      `json:"title"`
+		Recording mbRecording `json:"recording"`
 	}
 	var tracks []trackJSON
 	for _, s := range seeds {
 		title := fmt.Sprintf("Track %d", s)
-		tracks = append(tracks, trackJSON{trackMBID(s), title, recording{recordingMBID(s), title, []credit{{artist, ""}}}})
+		rec := recordingMBID(s)
+		if slices.Contains(merged, s) {
+			rec = recordingMBID(s + 1000)
+		}
+		tracks = append(tracks, trackJSON{trackMBID(s), title, mbRecording{rec, title, []mbCredit{{artist, ""}}}})
 	}
-	b, _ := json.Marshal(map[string]any{
+	f.set("/ws/2/release/"+releaseMBID(n), map[string]any{
 		"id": releaseMBID(n), "title": title,
-		"artist-credit": []credit{{artist, ""}},
+		"artist-credit": []mbCredit{{artist, ""}},
 		"media":         []any{map[string]any{"position": 1, "tracks": tracks}},
 	})
+}
+
+// addRecording serves the recording of seed, titled "Recording <seed>".
+func (f *fakeMB) addRecording(seed uint64, artist string) {
+	f.set("/ws/2/recording/"+recordingMBID(seed), mbRecording{recordingMBID(seed), fmt.Sprintf("Recording %d", seed), []mbCredit{{artist, ""}}})
+}
+
+func (f *fakeMB) set(path string, v any) {
+	b, _ := json.Marshal(v)
 	f.mu.Lock()
-	f.releases[releaseMBID(n)] = string(b)
+	f.bodies[path] = string(b)
 	f.mu.Unlock()
+}
+
+func (f *fakeMB) paths() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, r := range f.requests {
+		out = append(out, r.URL.Path)
+	}
+	return out
 }
 
 // The JSON output as documented, decoded with unknown fields rejected so a

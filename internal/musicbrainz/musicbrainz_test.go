@@ -95,6 +95,13 @@ func TestReleaseNamesItsRecordings(t *testing.T) {
 	if got := r.Recordings[recordingID]; got != (musicbrainz.Recording{Title: "Song (album version)", Artist: "A"}) {
 		t.Errorf("recording %+v, want the track's title and the recording's credit", got)
 	}
+	track := "x"
+	if got, ok := r.Track(&track, missingID); !ok || got.Title != "Song (album version)" {
+		t.Errorf("by track MBID with a merged recording: %+v, %v", got, ok)
+	}
+	if _, ok := r.Track(nil, missingID); ok {
+		t.Error("found a recording that is not on the release")
+	}
 	req := f.requests[0]
 	if req.Header.Get("User-Agent") != agent {
 		t.Errorf("User-Agent %q, want %q", req.Header.Get("User-Agent"), agent)

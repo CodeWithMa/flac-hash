@@ -25,11 +25,24 @@ const DefaultBaseURL = "https://musicbrainz.org"
 // ErrNotFound means MusicBrainz has no entity with the MBID.
 var ErrNotFound = errors.New("not in MusicBrainz")
 
-// Release is a release and the recordings on it, by recording MBID.
+// Release is a release and its tracks, by track MBID and by recording MBID.
 type Release struct {
 	Title      string               `json:"title"`
 	Artist     string               `json:"artist"`
+	Tracks     map[string]Recording `json:"tracks"`
 	Recordings map[string]Recording `json:"recordings"`
+}
+
+// Track finds a track by its track MBID, which a merge of its recording
+// leaves alone, and else by its recording MBID.
+func (r Release) Track(trackMBID *string, recordingMBID string) (Recording, bool) {
+	if trackMBID != nil {
+		if rec, ok := r.Tracks[*trackMBID]; ok {
+			return rec, true
+		}
+	}
+	rec, ok := r.Recordings[recordingMBID]
+	return rec, ok
 }
 
 // Recording is a recording's title and artist credit. Read from a release,
@@ -69,14 +82,16 @@ func (c *Client) Release(ctx context.Context, id model.MBID) (Release, error) {
 		if err := json.Unmarshal(body, &w); err != nil {
 			return err
 		}
-		r = Release{Title: w.Title, Artist: w.ArtistCredit.String(), Recordings: map[string]Recording{}}
+		r = Release{Title: w.Title, Artist: w.ArtistCredit.String(), Tracks: map[string]Recording{}, Recordings: map[string]Recording{}}
 		for _, m := range w.Media {
 			for _, t := range m.Tracks {
 				credit := t.ArtistCredit
 				if len(credit) == 0 {
 					credit = t.Recording.ArtistCredit
 				}
-				r.Recordings[t.Recording.ID] = Recording{Title: t.Title, Artist: credit.String()}
+				rec := Recording{Title: t.Title, Artist: credit.String()}
+				r.Tracks[t.ID] = rec
+				r.Recordings[t.Recording.ID] = rec
 			}
 		}
 		return nil
@@ -114,6 +129,7 @@ type (
 		ArtistCredit wireCredit `json:"artist-credit"`
 		Media        []struct {
 			Tracks []struct {
+				ID           string        `json:"id"`
 				Title        string        `json:"title"`
 				ArtistCredit wireCredit    `json:"artist-credit"`
 				Recording    wireRecording `json:"recording"`

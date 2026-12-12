@@ -338,7 +338,7 @@ func TestRateLimitedLookupWaitsAndRetries(t *testing.T) {
 func TestNamesComeFromMusicBrainzAndAreCached(t *testing.T) {
 	w := newWorld(t, worldOptions{})
 	w.write(tagged("album/01.flac", 1, 1), tagged("album/02.flac", 2, 1))
-	w.mb.addRelease(1, "Generated Album", "Test Artist", 1, 2)
+	w.mb.addRelease(1, "Generated Album", "Test Artist", []uint64{1, 2})
 	w.mustRun(0, "submit", "album")
 
 	var got lookupJSON
@@ -368,6 +368,41 @@ func TestNamesComeFromMusicBrainzAndAreCached(t *testing.T) {
 		`"Track 1" by Test Artist (`+recordingMBID(1)+`)`)
 	if n := w.mb.count(); n != 1 {
 		t.Errorf("%d MusicBrainz requests after a second lookup, want the cache to answer", n)
+	}
+}
+
+func TestNamesMatchTracksAndFetchRecordingsOnlyWithoutARelease(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.write(
+		tagged("album/01.flac", 1, 1), tagged("album/02.flac", 2, 1), tagged("album/03.flac", 3, 1),
+		track{path: "single/01.flac", seed: 5, tags: []string{"MUSICBRAINZ_TRACKID=" + recordingMBID(5)}},
+	)
+	// Track 2's recording was merged away; track 3 is not on the release.
+	w.mb.addRelease(1, "Generated Album", "Test Artist", []uint64{1, 2}, 2)
+	w.mb.addRecording(5, "Solo Artist")
+	w.mustRun(0, "submit", "album", "single")
+
+	var got lookupJSON
+	w.runJSON(0, &got, "lookup", "album", "single")
+	names := map[string]string{}
+	for _, d := range got.Directories {
+		for _, f := range d.Files {
+			if r := f.Associations[0].Recording; r != nil {
+				names[f.Path] = r.Title + " by " + r.Artist
+			} else {
+				names[f.Path] = "unnamed"
+			}
+		}
+	}
+	wantMap(t, "recording names", names, map[string]string{
+		"album/01.flac":  "Track 1 by Test Artist",
+		"album/02.flac":  "Track 2 by Test Artist",
+		"album/03.flac":  "unnamed",
+		"single/01.flac": "Recording 5 by Solo Artist",
+	})
+	want := []string{"/ws/2/release/" + releaseMBID(1), "/ws/2/recording/" + recordingMBID(5)}
+	if got := w.mb.paths(); !slices.Equal(got, want) {
+		t.Errorf("MusicBrainz requests %v, want %v", got, want)
 	}
 }
 

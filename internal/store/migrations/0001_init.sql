@@ -8,6 +8,9 @@ CREATE TABLE submitter (
 	disabled_at timestamptz
 );
 
+-- Lookups read the disabled submitters, which should stay few, on every call.
+CREATE INDEX submitter_disabled ON submitter (id) WHERE disabled_at IS NOT NULL;
+
 -- One audio stream. The checks mirror the limits of model.Identity.
 CREATE TABLE audio (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

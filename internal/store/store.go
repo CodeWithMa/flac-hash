@@ -500,11 +500,16 @@ func mbid(u pgtype.UUID) (*model.MBID, error) {
 // lookupSQL answers every query of a batch in one statement. Each query row
 // carries its 1-based index; identity columns are NULL for a bare MD5. Only
 // claims of enabled submitters count, and an audio with none does not match.
+// The few disabled submitters are hashed once per statement rather than
+// joined once per audio.
 // Each query keeps its $6 audio with the most submitters, and each audio its
 // $7 associations with the most submitters, so at most $6 * $7 rows answer
 // one query.
 const lookupSQL = `
-WITH q AS (
+WITH disabled AS (
+	SELECT id FROM submitter WHERE disabled_at IS NOT NULL
+),
+q AS (
 	SELECT * FROM unnest($1::bytea[], $2::integer[], $3::smallint[], $4::smallint[], $5::bigint[])
 	       WITH ORDINALITY AS q(md5, sample_rate, bits_per_sample, channels, total_samples, idx)
 ),
@@ -520,8 +525,8 @@ matched AS (
 	           = (q.sample_rate, q.bits_per_sample, q.channels, q.total_samples))
 	CROSS JOIN LATERAL (
 		SELECT count(DISTINCT c.submitter_id) AS submitters
-		FROM claim c JOIN submitter u ON u.id = c.submitter_id AND u.disabled_at IS NULL
-		WHERE c.audio_id = a.id
+		FROM claim c
+		WHERE c.audio_id = a.id AND c.submitter_id NOT IN (SELECT id FROM disabled)
 	) n
 	WHERE n.submitters > 0
 )
@@ -532,9 +537,8 @@ CROSS JOIN LATERAL (
 	SELECT r.recording_mbid, r.release_mbid, r.track_mbid,
 	       count(*) AS submitters, min(c.first_seen) AS first_seen, max(c.last_seen) AS last_seen
 	FROM claim c
-	JOIN submitter u ON u.id = c.submitter_id AND u.disabled_at IS NULL
 	JOIN association r ON r.id = c.association_id
-	WHERE c.audio_id = m.id
+	WHERE c.audio_id = m.id AND c.submitter_id NOT IN (SELECT id FROM disabled)
 	GROUP BY r.id
 	ORDER BY submitters DESC, first_seen, r.recording_mbid,
 	         r.release_mbid NULLS FIRST, r.track_mbid NULLS FIRST

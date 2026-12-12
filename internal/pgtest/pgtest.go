@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"net/url"
 	"os"
 	"testing"
 
@@ -19,6 +20,19 @@ const envURL = "FLAC_HASH_TEST_DATABASE_URL"
 // to it, and drops the database when the test ends. It fails the test when no
 // server is configured, so a missing database never passes as a skip.
 func NewPool(t testing.TB) *pgxpool.Pool {
+	t.Helper()
+	pool, err := pgxpool.New(context.Background(), NewDatabase(t))
+	if err != nil {
+		t.Fatalf("pgtest: pool: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+// NewDatabase creates an empty database for this test and returns its
+// connection URL. The database is dropped, with any connections still open
+// to it, when the test ends.
+func NewDatabase(t testing.TB) string {
 	t.Helper()
 	ctx := context.Background()
 	admin := adminConfig(t)
@@ -35,18 +49,7 @@ func NewPool(t testing.TB) *pgxpool.Pool {
 	if _, err := conn.Exec(ctx, "CREATE DATABASE "+name); err != nil {
 		t.Fatalf("pgtest: create database: %v", err)
 	}
-
-	cfg, err := pgxpool.ParseConfig(admin.ConnString())
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Database = name
-	pool, err := pgxpool.NewWithConfig(ctx, cfg)
-	if err != nil {
-		t.Fatalf("pgtest: pool: %v", err)
-	}
 	t.Cleanup(func() {
-		pool.Close()
 		conn, err := pgx.ConnectConfig(ctx, admin.Copy())
 		if err != nil {
 			t.Errorf("pgtest: connect for cleanup: %v", err)
@@ -57,7 +60,13 @@ func NewPool(t testing.TB) *pgxpool.Pool {
 			t.Errorf("pgtest: drop database: %v", err)
 		}
 	})
-	return pool
+
+	u, err := url.Parse(os.Getenv(envURL))
+	if err != nil {
+		t.Fatalf("pgtest: %s: %v", envURL, err)
+	}
+	u.Path = "/" + name
+	return u.String()
 }
 
 func adminConfig(t testing.TB) *pgx.ConnConfig {

@@ -143,6 +143,19 @@ func (s *Store) CreateSubmitter(ctx context.Context, name string) (SubmitterID, 
 	return id, key, nil
 }
 
+// AnonymousSubmitter returns the one built-in submitter that is credited
+// when a server takes submissions without an API key, creating it on first
+// use. Its key hash is all zeros, which no key hashes to, so no key
+// authenticates as it.
+func (s *Store) AnonymousSubmitter(ctx context.Context) (SubmitterID, error) {
+	var id SubmitterID
+	err := s.pool.QueryRow(ctx, `
+INSERT INTO submitter (name, key_hash) VALUES ('anonymous', $1)
+ON CONFLICT (key_hash) DO UPDATE SET name = submitter.name
+RETURNING id`, make([]byte, sha256.Size)).Scan(&id)
+	return id, err
+}
+
 // Authenticate returns the submitter that owns key. It returns
 // ErrUnauthorized for an unknown key or a disabled submitter.
 func (s *Store) Authenticate(ctx context.Context, key string) (SubmitterID, error) {

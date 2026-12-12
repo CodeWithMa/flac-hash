@@ -1,0 +1,33 @@
+Makefile	Licences that may be linked into a GPL-2.0-only program. go-licenses reports GPL-2.0 for both -only and -or-later. MPL-2.0 is compatible through its Secondary Licence clause. GPL-3.0, LGPL-3.0 and Apache-2.0 are not.
+cmd/flac-hash/scan.go	A line without tabs ends a tabwriter column block, so notes inside the table would break its alignment.
+internal/api/api.go	Numbers are wide so that a value out of range reaches the server's validation rather than failing to decode.
+internal/flacmeta/flacmeta.go	Bytes 10..17 hold sample rate (20 bits), channels-1 (3), bits per sample-1 (5) and total samples (36).
+internal/flacmeta/flacmeta.go	footer
+internal/flacmeta/flacmeta_test.go	PICTURE
+internal/flacmeta/flacmeta_test.go	largest PADDING
+internal/flacmeta/verify.go	flac exits 0 for a file whose MD5 is unset, so Verify reads the metadata first.
+internal/flactest/flactest.go	3-byte block length
+internal/flactest/flactest.go	Byte offsets in a file whose first bytes are "fLaC" and a STREAMINFO block.
+internal/flactest/flactest.go	PCM returns seeded noise as interleaved, little-endian, signed samples of Bits/8 bytes each, which is the byte layout FLAC's MD5 is computed over.
+internal/flactest/flactest.go	StreamInfoOf returns the "fLaC" marker and STREAMINFO block of an encoded file, with the last-block flag cleared so the caller can append blocks.
+internal/flactest/flactest.go	low nibble, then 4 bytes
+internal/model/model.go	FLAC format limits for the fields of an Identity.
+internal/musicbrainz/musicbrainz.go	MusicBrainz asks each client for at most one request a second.
+internal/musicbrainz/musicbrainz.go	Track finds a track by its track MBID, which a merge of its recording leaves alone, and else by its recording MBID.
+internal/musicbrainz/musicbrainz.go	UserAgent names the application and how to reach its authors, as MusicBrainz requires.
+internal/musicbrainz/musicbrainz.go	maxAttempts bounds the requests for one entity when MusicBrainz answers 503, its answer to a client that is too fast or a server that is busy.
+internal/server/server.go	ClientIPHeader, when set, names a header whose last comma-separated address is the client's, as a trusted reverse proxy appends it. When empty, the client is the direct peer.
+internal/server/server.go	IPv6 addresses are grouped by /64, the block one subscriber usually holds.
+internal/server/server.go	The mux answers a wrong method or an unknown path in plain text; these answer them with the API's error body instead.
+internal/server/server.go	jsonPointer turns encoding/json's dotted field path into a JSON Pointer.
+internal/store/claim_test.go	A table lock makes the lookup wait; the timeout counts the wait.
+internal/store/migrate.go	Closing the connection releases the advisory lock and drops the session settings, so none of them leak back into the pool.
+internal/store/migrate.go	migrateLockTimeout bounds how long a migration waits for a table lock, so DDL queued behind a long query fails instead of stalling every query queued behind the DDL.
+internal/store/migrations/0001_init.sql	One distinct (recording, release, track). Absent IDs are NULL, and the unique index maps NULL to the nil UUID, which the checks keep out of real values. That makes absent IDs equal for uniqueness, like NULLS NOT DISTINCT, and unlike NULLS NOT DISTINCT it lets an equality join find a row by index.
+internal/store/store.go	Inserting in key order makes concurrent submitters that share audio wait on each other in one order, so they cannot deadlock. A row inserted here is locked by this transaction until it ends.
+internal/store/store.go	Locking the submitter row serialises one submitter's Submits, which keeps the claim cap exact, and makes DisableSubmitter wait for them.
+internal/store/store.go	Lookups keep reading the old claims until RebuildClaims commits, and Submits wait for it.
+scripts/e2e.sh	An empty host port lets podman pick a free one.
+scripts/e2e.sh	Bash runs a trap only after a foreground command ends, so long commands run in the background and the script waits for them, which a signal interrupts.
+scripts/with-postgres.sh	Bash runs a trap only after a foreground command ends, so the command runs in the background and the script waits for it, which a signal interrupts.
+scripts/with-postgres.sh	The image runs a temporary server on a Unix socket during initialisation, so readiness over TCP means the final server is up.

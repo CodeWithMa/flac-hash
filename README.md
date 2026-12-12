@@ -188,7 +188,7 @@ Run every check:
 nix develop -c make check
 ```
 
-`make check` builds both binaries, runs the tests, runs `golangci-lint`, and runs the licence gate. `make test` starts a throwaway Postgres in podman through `scripts/with-postgres.sh` and removes it afterwards. The tests use that real database and FLAC files that they generate during the run. They use no database mocks and no committed audio. To run the tests against a database of your own, set `FLAC_HASH_TEST_DATABASE_URL`.
+`make check` builds both binaries, runs the tests, runs `golangci-lint`, runs the licence gate, and fails on any comment not listed in `comments.allow`. A new comment either goes, or its exact text goes into `comments.allow` in the same change so review sees it; `go run ./internal/tools/commentcheck -update` rewrites the file from the tree. `make test` starts a throwaway Postgres in podman through `scripts/with-postgres.sh` and removes it afterwards. The tests use that real database and FLAC files that they generate during the run. They use no database mocks and no committed audio. To run the tests against a database of your own, set `FLAC_HASH_TEST_DATABASE_URL`.
 
 The licence gate runs `go-licenses check` with an allowlist of licences that can be linked into a GPL-2.0-only program. It fails on an Apache-2.0 dependency, such as `github.com/spf13/cobra`.
 
@@ -208,7 +208,7 @@ nix develop -c ./scripts/e2e.sh
 
 `scripts/bench-store.sh` loads a synthetic dataset into a Postgres on a podman volume and prints query plans and timings. `LOAD_AUDIO` sets the number of audio rows, 2,000,000 by default. The volume reached about 15 GB at 4,000,000 rows, and the need grows with `LOAD_AUDIO`. Have 20 GB free for 4,000,000 rows.
 
-`.github/workflows/check.yml` runs `nix develop -c make check` on pushes to `main` and `mvp` and on pull requests. The repository has no remote yet, so the workflow has never run. It is unverified that podman can start the test database on the GitHub-hosted runner.
+`.github/workflows/check.yml` runs `nix develop -c make check` on pushes to `main` and `mvp` and on pull requests. It is unverified that podman can start the test database on the GitHub-hosted runner.
 
 ## Licence
 

@@ -21,6 +21,7 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/model"
 	"github.com/CodeWithMa/flac-hash/internal/pgtest"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -44,7 +45,7 @@ func TestLoad(t *testing.T) {
 	}
 	audioRows := envInt("LOAD_AUDIO", 2_000_000) / groupSize * groupSize
 	load(t, pool, audioRows)
-	s := New(pool)
+	s := New(pool, Options{})
 
 	rng := rand.New(rand.NewPCG(42, 0))
 	args := lookupArgs(t, rng, audioRows)
@@ -54,12 +55,20 @@ func TestLoad(t *testing.T) {
 	timeLookups(t, s, rng, audioRows)
 	explainSubmit(t, pool, rng, audioRows)
 	timeSubmits(t, s, pool, rng, audioRows)
+
+	start := time.Now()
+	if err := s.RebuildClaims(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("RebuildClaims of the loaded history: %v", time.Since(start).Round(time.Millisecond))
 }
 
 // load writes audioRows audio rows, 1000 submitters, and passes submissions
 // of every 12-track group, each pass by a different submitter. Pass 1 leaves
 // out release and track on a third of the groups, and pass 2 reports another
-// recording for a tenth of the tracks.
+// recording for a tenth of the tracks. Track i of the load has association
+// i+1, i+1+audioRows without release and track, and i+1+2*audioRows with the
+// other recording. Claims are derived with rebuildSQL.
 func load(t *testing.T, pool *pgxpool.Pool, audioRows int) {
 	ctx := context.Background()
 	groups := audioRows / groupSize
@@ -85,14 +94,26 @@ func load(t *testing.T, pool *pgxpool.Pool, audioRows int) {
 			       now() - (p * 30 + g %% 30) * interval '1 day'
 			FROM generate_series(0, %[2]d) p, generate_series(0, %[1]d - 1) g`, groups, passes-1)},
 		{"submission sequence", "SELECT setval(pg_get_serial_sequence('submission', 'id'), (SELECT max(id) FROM submission))"},
-		{"observations", fmt.Sprintf(`INSERT INTO observation (submission_id, submitter_id, created_at, position, audio_id, recording_mbid, release_mbid, track_mbid)
-			SELECT p * %[1]d + g + 1, 1 + (g * 7 + p * 131) %% 1000, now() - (p * 30 + g %% 30) * interval '1 day',
-			       k, g * %[2]d + k + 1,
-			       md5('rec' || (g * %[2]d + k) || CASE WHEN p = 2 AND (g * %[2]d + k) %% 10 = 0 THEN 'alt' ELSE '' END)::uuid,
-			       CASE WHEN p = 1 AND g %% 3 = 0 THEN NULL ELSE md5('rel' || g)::uuid END,
-			       CASE WHEN p = 1 AND g %% 3 = 0 THEN NULL ELSE md5('trk' || (g * %[2]d + k))::uuid END
-			FROM generate_series(0, %[3]d) p, generate_series(0, %[1]d - 1) g, generate_series(0, %[2]d - 1) k`,
-			groups, groupSize, passes-1)},
+		{"associations", fmt.Sprintf(`INSERT INTO association (id, recording_mbid, release_mbid, track_mbid)
+			OVERRIDING SYSTEM VALUE
+			SELECT i + 1, md5('rec' || i)::uuid, md5('rel' || i / %[2]d)::uuid, md5('trk' || i)::uuid
+			FROM generate_series(0, %[1]d - 1) i
+			UNION ALL
+			SELECT %[1]d + i + 1, md5('rec' || i)::uuid, NULL, NULL
+			FROM generate_series(0, %[1]d - 1) i WHERE i / %[2]d %% 3 = 0
+			UNION ALL
+			SELECT 2 * %[1]d + i + 1, md5('rec' || i || 'alt')::uuid, md5('rel' || i / %[2]d)::uuid, md5('trk' || i)::uuid
+			FROM generate_series(0, %[1]d - 1) i WHERE i %% 10 = 0`, audioRows, groupSize)},
+		{"association sequence", "SELECT setval(pg_get_serial_sequence('association', 'id'), (SELECT max(id) FROM association))"},
+		{"observations", fmt.Sprintf(`INSERT INTO observation (submission_id, position, audio_id, association_id)
+			SELECT p * %[1]d + g + 1, k, i + 1,
+			       CASE WHEN p = 1 AND g %% 3 = 0 THEN %[4]d + i + 1
+			            WHEN p = 2 AND i %% 10 = 0 THEN 2 * %[4]d + i + 1
+			            ELSE i + 1 END
+			FROM generate_series(0, %[3]d) p, generate_series(0, %[1]d - 1) g, generate_series(0, %[2]d - 1) k,
+			     LATERAL (SELECT g * %[2]d + k AS i) t`,
+			groups, groupSize, passes-1, audioRows)},
+		{"claims", strings.Replace(rebuildSQL, "$1", strconv.Itoa(MaxClaimsPerAudio), 1)},
 		{"restore FK triggers", "SET session_replication_role = DEFAULT"},
 		{"vacuum analyze", "VACUUM (ANALYZE)"},
 	} {
@@ -102,8 +123,12 @@ func load(t *testing.T, pool *pgxpool.Pool, audioRows int) {
 		}
 		t.Logf("load %-20s %v", step.name, time.Since(stepStart).Round(time.Millisecond))
 	}
-	t.Logf("loaded %d audio, %d submissions, %d observations in %v",
-		audioRows, groups*passes, audioRows*passes, time.Since(start).Round(time.Second))
+	var associations, claims int
+	if err := conn.QueryRow(ctx, "SELECT (SELECT count(*) FROM association), (SELECT count(*) FROM claim)").Scan(&associations, &claims); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("loaded %d audio, %d associations, %d submissions, %d observations, %d claims in %v",
+		audioRows, associations, groups*passes, audioRows*passes, claims, time.Since(start).Round(time.Second))
 
 	rows, _ := pool.Query(ctx, `SELECT relname, pg_size_pretty(pg_relation_size(oid))
 		FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i') ORDER BY pg_relation_size(oid) DESC`)
@@ -162,12 +187,12 @@ func lookupArgs(t *testing.T, rng *rand.Rand, audioRows int) []any {
 	samples := make([]*int64, len(queries))
 	for i, q := range queries {
 		md5s[i] = q.md5[:]
-		if id := q.identity; id != nil {
+		if id := q.identity; id != (model.Identity{}) {
 			r, b, c, s := int32(id.SampleRate()), int16(id.BitsPerSample()), int16(id.Channels()), int64(id.TotalSamples())
 			rates[i], bits[i], channels[i], samples[i] = &r, &b, &c, &s
 		}
 	}
-	return []any{md5s, rates, bits, channels, samples}
+	return []any{md5s, rates, bits, channels, samples, MaxAudioPerQuery + 1, MaxAssociationsPerAudio + 1}
 }
 
 func explain(t *testing.T, db interface {
@@ -207,7 +232,7 @@ func timeLookups(t *testing.T, s *Store, rng *rand.Rand, audioRows int) {
 			t.Fatal(err)
 		}
 		for _, r := range res {
-			if len(r) > 0 {
+			if len(r.Matches) > 0 {
 				matched++
 			}
 		}
@@ -256,7 +281,7 @@ func submitGroup(t *testing.T, rng *rand.Rand, audioRows int) []Observation {
 	return group
 }
 
-// explainSubmit shows the plans of Submit's three statements for one group,
+// explainSubmit shows the plans of Submit's statements for one group,
 // inside a transaction that is rolled back.
 func explainSubmit(t *testing.T, pool *pgxpool.Pool, rng *rand.Rand, audioRows int) {
 	ctx := context.Background()
@@ -267,15 +292,33 @@ func explainSubmit(t *testing.T, pool *pgxpool.Pool, rng *rand.Rand, audioRows i
 	defer func() { _ = tx.Rollback(ctx) }()
 	group := submitGroup(t, rng, audioRows)
 	hash := contentHash(group)
+	explain(t, tx, "submit: lock submitter", submitLockSubmitterSQL, 1)
 	explain(t, tx, "submit: submission", submitSubmissionSQL, 1, hash[:])
 	var id int64
 	if err := tx.QueryRow(ctx, "SELECT max(id) FROM submission").Scan(&id); err != nil {
 		t.Fatal(err)
 	}
-	a := submitArgs(group)
-	explain(t, tx, "submit: audio", submitAudioSQL, a.md5s, a.rates, a.bits, a.channels, a.samples)
-	explain(t, tx, "submit: observations", submitObservationSQL,
-		id, 1, a.md5s, a.rates, a.bits, a.channels, a.samples, a.recordings, a.releases, a.tracks)
+	all := make([]model.Identity, len(group))
+	for i, o := range group {
+		all[i] = o.Audio
+	}
+	md5s, rates, bits, channels, samples := identityArrays(all)
+	explain(t, tx, "submit: lock audio", submitLockAudioSQL, md5s, rates, bits, channels, samples)
+	ids, err := lockAudio(ctx, tx, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audio := make([]int64, len(group))
+	recordings := make([]pgtype.UUID, len(group))
+	releases := make([]pgtype.UUID, len(group))
+	tracks := make([]pgtype.UUID, len(group))
+	for i, o := range group {
+		audio[i] = ids[o.Audio]
+		recordings[i], releases[i], tracks[i] = uuid(&o.Recording), uuid(o.Release), uuid(o.Track)
+	}
+	explain(t, tx, "submit: associations", submitAssociationSQL, recordings, releases, tracks)
+	explain(t, tx, "submit: observations and claims", submitClaimSQL,
+		id, 1, audio, recordings, releases, tracks, MaxClaimsPerAudio)
 }
 
 func timeSubmits(t *testing.T, s *Store, pool *pgxpool.Pool, rng *rand.Rand, audioRows int) {
@@ -285,10 +328,10 @@ func timeSubmits(t *testing.T, s *Store, pool *pgxpool.Pool, rng *rand.Rand, aud
 		group := submitGroup(t, rng, audioRows)
 		who := SubmitterID(1 + rng.IntN(1000))
 		start := time.Now()
-		created, err := s.Submit(ctx, who, group)
+		res, err := s.Submit(ctx, who, group)
 		durations[i] = time.Since(start)
-		if err != nil || !created {
-			t.Fatalf("Submit = %v, %v", created, err)
+		if err != nil || !res.Created {
+			t.Fatalf("Submit = %+v, %v", res, err)
 		}
 	}
 	t.Logf("Submit of 12 tracks (6 new audio), one client: %s", percentiles(durations))
@@ -299,10 +342,10 @@ func timeSubmits(t *testing.T, s *Store, pool *pgxpool.Pool, rng *rand.Rand, aud
 	}
 	for i := range durations {
 		start := time.Now()
-		created, err := s.Submit(ctx, 1, group)
+		res, err := s.Submit(ctx, 1, group)
 		durations[i] = time.Since(start)
-		if err != nil || created {
-			t.Fatalf("resubmit = %v, %v", created, err)
+		if err != nil || res.Created {
+			t.Fatalf("resubmit = %+v, %v", res, err)
 		}
 	}
 	t.Logf("Resubmit of the same 12 tracks, one client: %s", percentiles(durations))

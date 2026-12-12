@@ -451,7 +451,11 @@ func TestSubmissionAuth(t *testing.T) {
 			}
 		})
 	}
-	wantStatus(t, h.do("POST", "/v1/submissions", body, "Authorization", "bearer "+key), http.StatusCreated)
+	w := h.do("POST", "/v1/submissions", body, "Authorization", "bearer "+key)
+	wantStatus(t, w, http.StatusCreated)
+	if v := w.Header().Values("WWW-Authenticate"); len(v) != 0 {
+		t.Errorf("a successful submission has WWW-Authenticate %q", v)
+	}
 
 	if err := h.store.DisableSubmitter(ctx, id); err != nil {
 		t.Fatal(err)

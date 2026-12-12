@@ -65,6 +65,18 @@ func ParseMBID(s string) (MBID, error) {
 	return id, nil
 }
 
+// MBIDFromBytes builds an MBID from the 16 bytes of a UUID and rejects the
+// nil UUID.
+func MBIDFromBytes(b [16]byte) (MBID, error) {
+	if b == [16]byte{} {
+		return MBID{}, fmt.Errorf("%w: nil UUID", ErrInvalidMBID)
+	}
+	return MBID{b}, nil
+}
+
+// Bytes returns the 16 bytes of the UUID.
+func (id MBID) Bytes() [16]byte { return id.uuid }
+
 // String returns the canonical lowercase hyphenated form.
 func (id MBID) String() string {
 	h := hex.EncodeToString(id.uuid[:])

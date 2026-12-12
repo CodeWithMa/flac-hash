@@ -82,6 +82,24 @@ func TestParseMBIDRejects(t *testing.T) {
 	}
 }
 
+func TestMBIDBytesRoundTrip(t *testing.T) {
+	id, _ := model.ParseMBID("b1a9c0e9-d987-4042-ae91-78d6a3267d69")
+	b := id.Bytes()
+	if b[0] != 0xb1 || b[15] != 0x69 {
+		t.Errorf("Bytes() = %x", b)
+	}
+	back, err := model.MBIDFromBytes(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back != id {
+		t.Errorf("MBIDFromBytes(Bytes()) = %v, want %v", back, id)
+	}
+	if _, err := model.MBIDFromBytes([16]byte{}); !errors.Is(err, model.ErrInvalidMBID) {
+		t.Errorf("MBIDFromBytes(nil UUID) error = %v, want ErrInvalidMBID", err)
+	}
+}
+
 func TestNewIdentity(t *testing.T) {
 	md5, err := model.ParseMD5("e5cfcfa70ae3a868fc6ce581556c431f")
 	if err != nil {

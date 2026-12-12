@@ -204,13 +204,13 @@ func submitCommand(ctx context.Context, args []string, getenv func(string) strin
 	return skipped(r.Summary.Skipped.total(), len(files))
 }
 
-func verify(ctx context.Context, paths []string, jobs int, stderr io.Writer) (failed map[string]string, err error) {
+func verify(ctx context.Context, paths []string, jobs int, stderr io.Writer) (map[string]string, error) {
 	if _, err := exec.LookPath("flac"); err != nil {
 		return nil, errNoFlac
 	}
 	p := newProgress(stderr, "verified", len(paths))
 	ch := make(chan string)
-	failed = map[string]string{}
+	failed := map[string]string{}
 	var (
 		wg      sync.WaitGroup
 		mu      sync.Mutex

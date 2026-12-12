@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -132,7 +131,7 @@ func (w *walker) arg(path string) {
 	case fi.Mode().IsRegular():
 		w.file(path, real)
 	default:
-		w.files = append(w.files, unreadable(path, fmt.Errorf("not a regular file or directory")))
+		w.files = append(w.files, unreadable(path, errors.New("not a regular file or directory")))
 	}
 }
 

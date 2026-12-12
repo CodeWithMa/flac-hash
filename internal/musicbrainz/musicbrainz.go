@@ -136,21 +136,20 @@ type cached struct {
 }
 
 func get[T any](ctx context.Context, c *Client, entity string, id model.MBID, inc string, parse func([]byte) (T, error)) (T, error) {
-	var zero T
+	var zero, out T
 	path := c.cachePath(entity, id)
-	var out T
-	if hit, err := c.readCache(path, &out); hit && err != nil {
-		return zero, fmt.Errorf("%s %s: %w", entity, id, err)
-	} else if hit {
+	if hit, err := c.readCache(path, &out); hit {
+		if err != nil {
+			return zero, fmt.Errorf("%s %s: %w", entity, id, err)
+		}
 		return out, nil
 	}
 	u := strings.TrimSuffix(c.BaseURL, "/") + "/ws/2/" + entity + "/" + id.String() + "?inc=" + inc + "&fmt=json"
 	body, err := c.fetch(ctx, u)
-	if errors.Is(err, ErrNotFound) {
-		c.writeCache(path, cached{Fetched: time.Now(), NotFound: true})
-		return zero, fmt.Errorf("%s %s: %w", entity, id, err)
-	}
 	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			c.writeCache(path, cached{Fetched: time.Now(), NotFound: true})
+		}
 		return zero, fmt.Errorf("%s %s: %w", entity, id, err)
 	}
 	out, err = parse(body)

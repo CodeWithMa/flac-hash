@@ -9,7 +9,7 @@ flac-hash matches only bit-identical audio. Two rips of one CD with different dr
 
 flac-hash stores MBIDs only, no artist, title, or album text. To submit a file, tag it with [MusicBrainz Picard](https://picard.musicbrainz.org/) first.
 
-No public server exists yet. To use flac-hash today, run your own server with the compose file in this repository.
+The address of a public example server will be listed here. The example server is not live yet. To use flac-hash today, run your own server with the compose file in this repository.
 
 The decisions behind the design are in [docs/adr](docs/adr/README.md).
 
@@ -97,11 +97,67 @@ Every command takes `-json` for machine-readable output. The exit status is 0 wh
 
 	The key is printed once on stdout. Only its SHA-256 hash is stored, so it cannot be shown again. The submitter's ID is printed on stderr.
 
-The API is published on `127.0.0.1:8080`, so only the host can reach it. To publish it on another address, set `PUBLISH_ADDRESS` in `.env`, such as `PUBLISH_ADDRESS=0.0.0.0:8080`. `flac-hashd` serves plain HTTP. To serve it beyond your own network, put a reverse proxy with TLS in front of it. Behind a proxy, set `FLAC_HASHD_CLIENT_IP_HEADER` in the `flac-hashd` environment in `compose.yaml`, so that rate limits apply per client and not per proxy.
+The API is published on `127.0.0.1:8080`, so only the host can reach it. To publish it on another address, set `PUBLISH_ADDRESS` in `.env`, such as `PUBLISH_ADDRESS=0.0.0.0:8080`. `flac-hashd` serves plain HTTP. To serve it beyond your own network, put a reverse proxy with TLS in front of it. Behind a proxy, set `FLAC_HASHD_CLIENT_IP_HEADER` in the `flac-hashd` environment in `compose.yaml`, so that rate limits apply per client and not per proxy. [Run a public server with Traefik](#run-a-public-server-with-traefik) does both.
 
 To stop the services, run `podman-compose down`. Add `--volumes` only if you want to delete the database.
 
 `scripts/e2e.sh` starts this compose project from a fresh clone and submits and looks up an album against it. See [Development](#development).
+
+## Run a public server with Traefik
+
+`deploy/compose.public.yaml` adds [Traefik](https://traefik.io/traefik/) in front of the compose services. Traefik serves the API over HTTPS with a Let's Encrypt certificate and redirects HTTP to HTTPS. `flac-hashd` takes each client's address from the `X-Forwarded-For` header that Traefik sets, so rate limits apply per client. The override sets that header for `flac-hashd`, so never use the override without Traefik.
+
+Traefik runs on the host network, because rootless podman port forwarding hides each client's address. Traefik reaches `flac-hashd` on `127.0.0.1:8080`, so leave `PUBLISH_ADDRESS` at its default.
+
+You need a DNS name that points at the host. Let's Encrypt connects to the name on port 80 to check it.
+
+1. Add the public values to `.env`:
+
+	```sh
+	PUBLIC_HOSTNAME=example.duckdns.org
+	ACME_EMAIL=you@example.org
+	```
+
+	Traefik serves `PUBLIC_HOSTNAME` and gets its certificate. Let's Encrypt registers the account with `ACME_EMAIL`.
+
+2. Let rootless podman bind ports 80 and 443:
+
+	```sh
+	echo net.ipv4.ip_unprivileged_port_start=80 | sudo tee /etc/sysctl.d/90-unprivileged-ports.conf
+	sudo sysctl --system
+	```
+
+3. Open ports 80 and 443. On a host with firewalld, run:
+
+	```sh
+	sudo firewall-cmd --permanent --add-service=http --add-service=https
+	sudo firewall-cmd --reload
+	```
+
+	On a cloud VM, also allow the ports in the provider's network rules, such as an Oracle Cloud security list.
+
+4. Build and start the services:
+
+	```sh
+	podman-compose -f compose.yaml -f deploy/compose.public.yaml up -d --build
+	```
+
+	Traefik keeps its certificate in `acme.json` on the `acme` volume. Pass both `-f` options to every `podman-compose` command for this project, including `exec` and `down`.
+
+5. Check that the server answers over HTTPS:
+
+	```sh
+	curl https://example.duckdns.org/healthz
+	```
+
+6. Start the services again after a reboot:
+
+	```sh
+	systemctl --user enable podman-restart.service
+	loginctl enable-linger
+	```
+
+	`podman-restart.service` starts the containers whose restart policy is `always` at boot, and the override sets that policy. `loginctl enable-linger` lets your user services run without a login session.
 
 ## Operator commands
 
@@ -126,7 +182,7 @@ The variable is `FLAC_HASH_` and the flag name in upper case, with `-` as `_`.
 
 | Flag | Variable | Default | Commands | Meaning |
 | --- | --- | --- | --- | --- |
-| `-server` | `FLAC_HASH_SERVER` | none | lookup, submit | The server's URL. Required, because no public server exists. |
+| `-server` | `FLAC_HASH_SERVER` | none | lookup, submit | The server's URL. Required. The client has no default server. |
 | `-api-key-file` | `FLAC_HASH_API_KEY_FILE` | none | submit | Read the API key from this file. Without it, submit reads `FLAC_HASH_API_KEY`. |
 | none | `FLAC_HASH_API_KEY` | none | submit | The API key, when `-api-key-file` is not set. |
 | `-no-verify` | `FLAC_HASH_NO_VERIFY` | `false` | submit | Do not decode each file with `flac` before submitting it. |
@@ -164,6 +220,8 @@ The compose file reads these variables from `.env`:
 | `POSTGRES_PASSWORD` | none | The database password. Required. |
 | `PUBLISH_ADDRESS` | `127.0.0.1:8080` | The host address and port of the API. |
 | `FLAC_HASHD_IMAGE` | `localhost/flac-hashd:latest` | The name of the image that compose builds. |
+| `PUBLIC_HOSTNAME` | none | The DNS name that Traefik serves. Only `deploy/compose.public.yaml` reads it. |
+| `ACME_EMAIL` | none | The email address of the Let's Encrypt account. Only `deploy/compose.public.yaml` reads it. |
 
 ## API
 

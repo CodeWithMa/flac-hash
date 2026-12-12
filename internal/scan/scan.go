@@ -1,5 +1,3 @@
-// Package scan finds FLAC files under a set of paths and reads each one's
-// identity and MusicBrainz IDs. It only opens files for reading.
 package scan
 
 import (
@@ -17,26 +15,17 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/model"
 )
 
-// Status says whether a file can be looked up and submitted, and if not,
-// why not.
 type Status string
 
 const (
-	Usable Status = "ok"
-	// Unreadable means the file or directory could not be opened or read.
-	Unreadable Status = "unreadable"
-	// NotFLAC means the file does not start like a FLAC file.
-	NotFLAC Status = "not_flac"
-	// Corrupt means the FLAC metadata is truncated or breaks the format.
-	Corrupt Status = "corrupt"
-	// MD5Unset means the encoder did not record the audio's MD5.
-	MD5Unset Status = "md5_unset"
-	// LengthUnknown means the encoder did not record the number of samples.
+	Usable        Status = "ok"
+	Unreadable    Status = "unreadable"
+	NotFLAC       Status = "not_flac"
+	Corrupt       Status = "corrupt"
+	MD5Unset      Status = "md5_unset"
 	LengthUnknown Status = "length_unknown"
 )
 
-// File is one file found by Paths. Info is set when Status is Usable. Err
-// says what went wrong otherwise.
 type File struct {
 	Path   string
 	Status Status
@@ -44,17 +33,8 @@ type File struct {
 	Err    error
 }
 
-// Dir is the directory that holds the file, which is its submission group.
 func (f File) Dir() string { return filepath.Dir(f.Path) }
 
-// Paths finds the FLAC files under paths and reads their metadata with up to
-// workers files open at once. A directory is walked recursively and yields
-// the files whose names end in .flac in any case. A file named directly is
-// read whatever its name. Symbolic links are followed, but no directory or
-// file is visited twice, so a link loop ends. Files and directories that
-// cannot be read are returned with Status Unreadable. The result is sorted
-// by directory, then by name, and is the same for the same tree whatever
-// the number of workers.
 func Paths(ctx context.Context, paths []string, workers int) ([]File, error) {
 	w := walker{seen: map[string]bool{}}
 	for _, p := range paths {
@@ -94,7 +74,6 @@ feed:
 	return files, nil
 }
 
-// IsFLACName reports whether name ends in .flac in any case.
 func IsFLACName(name string) bool {
 	return strings.EqualFold(filepath.Ext(name), ".flac")
 }
@@ -104,7 +83,7 @@ func read(path string) File {
 	if err != nil {
 		return unreadable(path, err)
 	}
-	defer func() { _ = f.Close() }() // read-only, nothing to flush
+	defer func() { _ = f.Close() }()
 	info, err := flacmeta.Read(f)
 	if err != nil {
 		return File{Path: path, Status: classify(err), Err: cause(err)}
@@ -130,7 +109,6 @@ func unreadable(path string, err error) File {
 	return File{Path: path, Status: Unreadable, Err: cause(err)}
 }
 
-// cause drops the path that os errors repeat, since a File carries it.
 func cause(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
@@ -139,8 +117,6 @@ func cause(err error) error {
 	return err
 }
 
-// walker collects candidate files in walk order. seen holds the resolved
-// absolute path of every directory and file visited.
 type walker struct {
 	seen  map[string]bool
 	files []File
@@ -198,8 +174,6 @@ func (w *walker) file(path, real string) {
 	}
 }
 
-// resolve returns the absolute path of path with every link followed, and
-// what it names.
 func resolve(path string) (string, fs.FileInfo, error) {
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {

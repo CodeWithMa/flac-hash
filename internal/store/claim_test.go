@@ -34,11 +34,6 @@ func associationCount(results []store.Result) int {
 	return n
 }
 
-// One key sends the same popular audio at every position of many groups,
-// with a different recording each time, and then 1000 fake identities that
-// share its MD5. Before claims, lookups read every one of those
-// observations: a 1000-item lookup of the audio took 27.5 s, and 1000 bare
-// MD5 items returned 2,001,000 associations.
 func TestHostileSubmitterIsBounded(t *testing.T) {
 	t.Parallel()
 	s, _ := newStore(t)
@@ -120,9 +115,6 @@ func TestClaimCap(t *testing.T) {
 	x := identity(t, md5Of("x"), 44100, 10)
 	y := identity(t, md5Of("y"), 44100, 20)
 
-	// The same audio at several positions is legitimate: two silent tracks
-	// can share their audio and still be different recordings. rec0 repeats
-	// at the end, so it is one pair.
 	var group []store.Observation
 	for _, l := range append(labels("rec", 10), "rec0") {
 		group = append(group, store.Observation{Audio: x, Recording: mbidOf(l)})
@@ -134,8 +126,6 @@ func TestClaimCap(t *testing.T) {
 	if got := rowCounts(t, pool)[2]; got != len(group) {
 		t.Errorf("observations = %d, want all %d positions kept as history", got, len(group))
 	}
-	// The first eight in group order are kept. They tie on count and first
-	// seen, so they come back in MBID order; byLabel ignores that order.
 	all := append(labels("rec", 11), "y")
 	byLabel := func(as []store.Association) map[string]store.Association {
 		m := map[string]store.Association{}
@@ -155,8 +145,6 @@ func TestClaimCap(t *testing.T) {
 	}
 	wantAssociations(t, associations(t, s, y), []assoc{{"y", "-", "-", 1}}, all...)
 
-	// A later group keeps alice's claims; a pair she holds is seen again,
-	// and a new one is over the cap.
 	res := submitCounting(t, s, alice,
 		store.Observation{Audio: x, Recording: mbidOf("rec10")},
 		store.Observation{Audio: x, Recording: mbidOf("rec0")})
@@ -172,14 +160,12 @@ func TestClaimCap(t *testing.T) {
 			after.FirstSeen, after.LastSeen, before.FirstSeen, before.LastSeen)
 	}
 
-	// The cap is per submitter.
 	if res := submitCounting(t, s, bob, store.Observation{Audio: x, Recording: mbidOf("rec9")}); res.DroppedClaims != 0 {
 		t.Errorf("another submitter's claim dropped: %+v", res)
 	}
 	wantAssociations(t, associations(t, s, x)[store.MaxClaimsPerAudio:], []assoc{{"rec9", "-", "-", 1}}, all...)
 }
 
-// everything looks up every audio by identity and every MD5 bare.
 func everything(t *testing.T, s *store.Store, audio []model.Identity) []store.Result {
 	t.Helper()
 	var queries []store.Query
@@ -202,8 +188,6 @@ func TestRebuildClaimsMatchesSubmit(t *testing.T) {
 	for i := range ids {
 		ids[i] = submitter(t, s, fmt.Sprint("s", i))
 	}
-	// Small label sets so groups repeat pairs, overlap between submitters
-	// and run into the cap.
 	var dropped int
 	for range 60 {
 		group := make([]store.Observation, 1+rng.IntN(12))
@@ -318,12 +302,10 @@ func TestLookupTruncates(t *testing.T) {
 		group[i] = store.Observation{Audio: audio[i], Recording: mbidOf("R")}
 	}
 	submit(t, s, submitter(t, s, "everything"), group...)
-	// The last three audio have one more submitter, so they come first.
 	popular := audio[len(audio)-3:]
 	for _, a := range popular {
 		submit(t, s, submitter(t, s, "fan"), store.Observation{Audio: a, Recording: mbidOf("R")})
 	}
-	// Another audio has more associations than a Match returns.
 	busy := identity(t, md5Of("busy"), 44100, 1)
 	var many []store.Observation
 	submitters := (store.MaxAssociationsPerAudio + store.MaxClaimsPerAudio) / store.MaxClaimsPerAudio
@@ -388,17 +370,12 @@ func TestLookupTimeout(t *testing.T) {
 	}
 }
 
-// A job that deletes unreferenced audio runs while submitters send groups of
-// that audio. Submit must lock the audio it references, so that none is
-// deleted between finding its id and storing the observation.
 func TestSubmitHoldsAudioAgainstConcurrentDelete(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	s, pool := newStore(t)
 	const submits, groupSize = 100, 3
 	ids := make([]store.SubmitterID, 4)
-	// Each audio is used by one Submit only, so it is unreferenced, and a
-	// deletion candidate, right up to that Submit.
 	audio := make([]model.Identity, len(ids)*submits*groupSize)
 	for i := range audio {
 		audio[i] = identity(t, md5Of(fmt.Sprint("gc", i)), 44100, uint64(1+i))
@@ -419,9 +396,6 @@ func TestSubmitHoldsAudioAgainstConcurrentDelete(t *testing.T) {
 		}
 		rng := rand.New(rand.NewPCG(3, 3))
 		for !stop.Load() {
-			// Put the audio back as unreferenced rows, then delete a batch
-			// that no observation or claim references, locking in Submit's
-			// order.
 			_, err := pool.Exec(ctx, `INSERT INTO audio (md5, sample_rate, bits_per_sample, channels, total_samples)
 				SELECT m, 44100, 16, 2, n FROM unnest($1::bytea[], $2::bigint[]) AS u(m, n) ORDER BY 1, 5
 				ON CONFLICT DO NOTHING`, md5s, samples)
@@ -441,7 +415,7 @@ func TestSubmitHoldsAudioAgainstConcurrentDelete(t *testing.T) {
 				FOR UPDATE)`, from)
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-				continue // a Submit referenced the row after the job chose it
+				continue
 			}
 			if err != nil {
 				deleterDone <- err

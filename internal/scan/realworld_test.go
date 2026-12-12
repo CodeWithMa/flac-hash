@@ -14,10 +14,6 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/scan"
 )
 
-// TestRealWorldFiles scans and verifies the FLAC files under the directory
-// named by FLAC_HASH_TEST_FILES, which cannot be committed. It fails when our
-// parser rejects a file that flac -t accepts, or reads an MD5 other than the
-// one metaflac shows. Run it with go test -v to see each file's result.
 func TestRealWorldFiles(t *testing.T) {
 	root := os.Getenv("FLAC_HASH_TEST_FILES")
 	if root == "" {

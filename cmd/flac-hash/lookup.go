@@ -16,8 +16,6 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/scan"
 )
 
-// lookupResult says what the server knows of a file: its audio is known,
-// unknown, or the file was skipped because it is not usable.
 type lookupResult string
 
 const (
@@ -28,15 +26,11 @@ const (
 
 type lookupFile struct {
 	scannedFile
-	Result lookupResult `json:"result"`
-	// Associations are what submitters reported for the file's audio, the
-	// one with the most submitters first.
+	Result                lookupResult  `json:"result"`
 	Associations          []association `json:"associations"`
 	AssociationsTruncated bool          `json:"associations_truncated"`
 }
 
-// association is one server association with the names MusicBrainz gives
-// its MBIDs, null where names were not resolved.
 type association struct {
 	api.Association
 	Recording *name `json:"recording"`
@@ -48,8 +42,6 @@ type name struct {
 	Artist string `json:"artist"`
 }
 
-// releaseMatch is a release that some files of a directory are on, as the
-// server's associations say: Files of the directory's Of files.
 type releaseMatch struct {
 	ReleaseMBID string `json:"release_mbid"`
 	Release     *name  `json:"release"`
@@ -58,9 +50,7 @@ type releaseMatch struct {
 }
 
 type lookupDir struct {
-	Path string `json:"path"`
-	// Releases are the releases the directory's files match, the one
-	// matching the most files first.
+	Path     string         `json:"path"`
 	Releases []releaseMatch `json:"releases"`
 	Files    []lookupFile   `json:"files"`
 }
@@ -101,7 +91,6 @@ func lookupCommand(ctx context.Context, args []string, getenv func(string) strin
 		return err
 	}
 
-	// Each distinct identity is asked once.
 	index := map[model.Identity]int{}
 	var items []api.LookupItem
 	for _, f := range files {
@@ -174,9 +163,6 @@ func lookupCommand(ctx context.Context, args []string, getenv func(string) strin
 	return skipped(r.Summary.Skipped, len(files))
 }
 
-// agreement counts, for each release in the files' associations, the files
-// with at least one association on it. The release matching the most files
-// comes first, ties in MBID order.
 func agreement(files []lookupFile) []releaseMatch {
 	byID := map[string]*releaseMatch{}
 	for _, f := range files {
@@ -207,13 +193,6 @@ func agreement(files []lookupFile) []releaseMatch {
 	return out
 }
 
-// resolver names the MBIDs of associations through MusicBrainz. A release
-// is fetched with its tracks, so one request names a whole album; a track is
-// matched by its track MBID, which survives a later merge of its recording,
-// and else by its recording MBID. A recording is fetched alone only when its
-// association has no release or the release could not be fetched. After the
-// first failure other than not-found it stops asking, warns once, and leaves
-// the remaining names null.
 type resolver struct {
 	mb     *musicbrainz.Client
 	stderr io.Writer
@@ -284,7 +263,6 @@ func sortedUnique(s []string) []string {
 	return slices.Compact(s)
 }
 
-// fetch gets one entity through get, unless MusicBrainz has failed before.
 func fetch[T any](ctx context.Context, r *resolver, id string, get func(context.Context, model.MBID) (T, error)) (T, bool) {
 	var zero T
 	mbid, err := model.ParseMBID(id)
@@ -344,8 +322,6 @@ func (r lookupReport) writeText(w io.Writer) error {
 	return tw.Flush()
 }
 
-// describe writes a named entity as "Title" by Artist (MBID), or the MBID
-// alone when it has no name.
 func describe(n *name, mbid string) string {
 	if n == nil {
 		return mbid

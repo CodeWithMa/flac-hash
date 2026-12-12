@@ -41,7 +41,6 @@ func (s *syncBuffer) String() string {
 
 func noEnv(string) string { return "" }
 
-// runCommand runs one flac-hashd command to completion.
 func runCommand(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -63,10 +62,9 @@ type running struct {
 	logs   *syncBuffer
 	stop   context.CancelFunc
 	exited chan struct{}
-	err    error // set before exited is closed
+	err    error
 }
 
-// startServe runs serve on a free local port until the test ends.
 func startServe(t *testing.T, url string, flags ...string) *running {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -261,7 +259,6 @@ func TestGracefulShutdownFinishesRequestsInFlight(t *testing.T) {
 	srv := startServe(t, url)
 	addr := strings.TrimPrefix(srv.base, "http://")
 
-	// Send the headers and half the body, then shut down.
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -275,7 +272,6 @@ func TestGracefulShutdownFinishesRequestsInFlight(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	srv.stop()
 
-	// The listener closes while the request is still in flight.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		c, err := net.Dial("tcp", addr)
@@ -328,7 +324,6 @@ func TestConfiguration(t *testing.T) {
 	if err := run(context.Background(), []string{"migrate"}, env(map[string]string{"FLAC_HASHD_DATABASE_URL": url}), &out, &errOut); err != nil {
 		t.Fatalf("migrate from the environment: %v %s", err, errOut.String())
 	}
-	// A flag on the command line wins over the environment.
 	err := run(context.Background(), []string{"migrate", "-database-url", url},
 		env(map[string]string{"FLAC_HASHD_DATABASE_URL": "postgres://nowhere.invalid/x"}), &out, &errOut)
 	if err != nil {

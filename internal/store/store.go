@@ -1,6 +1,3 @@
-// Package store keeps submitters, audio, submissions and claims in Postgres.
-// Submissions and their observations are append-only history. Submit derives
-// claims from them as it writes, and lookups read only claims.
 package store
 
 import (
@@ -23,21 +20,12 @@ import (
 )
 
 const (
-	// MaxGroupSize bounds the tracks in one submission, and so the size of
-	// one Submit transaction.
-	MaxGroupSize = 1000
-	// MaxLookupItems bounds the queries in one Lookup, and so the size of one
-	// lookup statement.
-	MaxLookupItems = 1000
-	// MaxClaimsPerAudio bounds the distinct associations one submitter holds
-	// for one audio, and so the rows one submitter adds to its lookup.
-	MaxClaimsPerAudio = 8
-	// MaxAudioPerQuery bounds the audio one Query returns.
-	MaxAudioPerQuery = 20
-	// MaxAssociationsPerAudio bounds the associations one Match returns.
+	MaxGroupSize            = 1000
+	MaxLookupItems          = 1000
+	MaxClaimsPerAudio       = 8
+	MaxAudioPerQuery        = 20
 	MaxAssociationsPerAudio = 50
-	// DefaultLookupTimeout is the server-side time limit of one Lookup.
-	DefaultLookupTimeout = 5 * time.Second
+	DefaultLookupTimeout    = 5 * time.Second
 )
 
 var (
@@ -49,11 +37,8 @@ var (
 	ErrLookupTimeout = errors.New("lookup timed out")
 )
 
-// SubmitterID is an opaque submitter number.
 type SubmitterID int64
 
-// Observation is one track of a submitted group: this audio is this
-// recording, optionally on this release as this track.
 type Observation struct {
 	Audio     model.Identity
 	Recording model.MBID
@@ -61,37 +46,26 @@ type Observation struct {
 	Track     *model.MBID
 }
 
-// Query asks for the audio with one full Identity, or for every audio that
-// shares a bare MD5. Build one with QueryIdentity or QueryMD5. Equal queries
-// are the same question.
 type Query struct {
 	md5      model.MD5
-	identity model.Identity // zero for a bare MD5
+	identity model.Identity
 }
 
 func QueryMD5(m model.MD5) Query { return Query{md5: m} }
 
 func QueryIdentity(id model.Identity) Query { return Query{md5: id.MD5(), identity: id} }
 
-// Result answers one Query with the audio it matches, the audio with the
-// most submitters first. Truncated means more than MaxAudioPerQuery audio
-// matched and the rest were left out.
 type Result struct {
 	Matches   []Match
 	Truncated bool
 }
 
-// Match is one audio that answers a Query, with its associations sorted by
-// Submitters, highest first. Truncated means it has more than
-// MaxAssociationsPerAudio associations and the rest were left out.
 type Match struct {
 	Audio        model.Identity
 	Associations []Association
 	Truncated    bool
 }
 
-// Association is one distinct (recording, release, track) reported for an
-// audio, with the number of distinct enabled submitters who reported it.
 type Association struct {
 	Recording  model.MBID
 	Release    *model.MBID
@@ -101,19 +75,12 @@ type Association struct {
 	LastSeen   time.Time
 }
 
-// SubmitResult reports what Submit stored. Created is false when the
-// submitter had already sent this exact group, and then nothing changed.
-// DroppedClaims counts the distinct (audio, association) pairs of the group
-// that were stored as history but not claimed, because the submitter already
-// held MaxClaimsPerAudio associations for that audio.
 type SubmitResult struct {
 	Created       bool
 	DroppedClaims int
 }
 
 type Options struct {
-	// LookupTimeout is the server-side statement timeout of one Lookup.
-	// Zero means DefaultLookupTimeout.
 	LookupTimeout time.Duration
 }
 
@@ -126,8 +93,6 @@ func New(pool *pgxpool.Pool, opts Options) *Store {
 	return &Store{pool, cmp.Or(opts.LookupTimeout, DefaultLookupTimeout)}
 }
 
-// CreateSubmitter adds a submitter and returns its API key. Only a hash of
-// the key is stored, so this is the one time the key is available.
 func (s *Store) CreateSubmitter(ctx context.Context, name string) (SubmitterID, string, error) {
 	var raw [32]byte
 	_, _ = rand.Read(raw[:])
@@ -143,10 +108,6 @@ func (s *Store) CreateSubmitter(ctx context.Context, name string) (SubmitterID, 
 	return id, key, nil
 }
 
-// AnonymousSubmitter returns the one built-in submitter that is credited
-// when a server takes submissions without an API key, creating it on first
-// use. Its key hash is all zeros, which no key hashes to, so no key
-// authenticates as it.
 func (s *Store) AnonymousSubmitter(ctx context.Context) (SubmitterID, error) {
 	var id SubmitterID
 	err := s.pool.QueryRow(ctx, `
@@ -156,8 +117,6 @@ RETURNING id`, make([]byte, sha256.Size)).Scan(&id)
 	return id, err
 }
 
-// Authenticate returns the submitter that owns key. It returns
-// ErrUnauthorized for an unknown key or a disabled submitter.
 func (s *Store) Authenticate(ctx context.Context, key string) (SubmitterID, error) {
 	hash := sha256.Sum256([]byte(key))
 	var id SubmitterID
@@ -170,10 +129,6 @@ func (s *Store) Authenticate(ctx context.Context, key string) (SubmitterID, erro
 	return id, err
 }
 
-// DisableSubmitter stops the submitter's key from authenticating and
-// submitting, and their claims from counting in lookups. It waits for the
-// submitter's running Submits to finish. Nothing is deleted; PurgeClaims
-// deletes the claims. Disabling twice keeps the first time.
 func (s *Store) DisableSubmitter(ctx context.Context, id SubmitterID) error {
 	tag, err := s.pool.Exec(ctx,
 		"UPDATE submitter SET disabled_at = coalesce(disabled_at, now()) WHERE id = $1", id)
@@ -186,8 +141,6 @@ func (s *Store) DisableSubmitter(ctx context.Context, id SubmitterID) error {
 	return nil
 }
 
-// purgeSQL finds the submitter's claims through their observations, because
-// every claim comes from one, so that it reads only the claim index.
 const purgeSQL = `
 DELETE FROM claim c
 USING (SELECT DISTINCT o.audio_id
@@ -195,9 +148,6 @@ USING (SELECT DISTINCT o.audio_id
        WHERE s.submitter_id = $1) x
 WHERE c.audio_id = x.audio_id AND c.submitter_id = $1`
 
-// PurgeClaims deletes a disabled submitter's claims, so lookups stop reading
-// them, and returns how many it deleted. Their submissions and observations
-// stay. It returns ErrNotDisabled for an enabled submitter.
 func (s *Store) PurgeClaims(ctx context.Context, id SubmitterID) (int64, error) {
 	var purged int64
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -218,11 +168,6 @@ func (s *Store) PurgeClaims(ctx context.Context, id SubmitterID) (int64, error) 
 	return purged, err
 }
 
-// rebuildSQL derives every claim from the history of enabled submitters with
-// the rule Submit applies one group at a time: per submitter and audio, the
-// first MaxClaimsPerAudio associations in submission order, then position
-// order, are claimed; first and last seen are the earliest and latest
-// submission that holds the pair.
 const rebuildSQL = `
 INSERT INTO claim (audio_id, submitter_id, association_id, first_seen, last_seen)
 SELECT audio_id, submitter_id, association_id, first_seen, last_seen
@@ -238,9 +183,8 @@ FROM (
 ) pairs
 WHERE rank <= $1`
 
-// RebuildClaims replaces every claim with claims derived again from the
-// submission history. Claims of disabled submitters are not rebuilt. Lookups
-// keep reading the old claims until it commits, and Submits wait for it.
+// Lookups keep reading the old claims until RebuildClaims commits, and
+// Submits wait for it.
 func (s *Store) RebuildClaims(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "LOCK TABLE claim IN SHARE ROW EXCLUSIVE MODE"); err != nil {
@@ -264,9 +208,6 @@ INSERT INTO submission (submitter_id, content_hash) VALUES ($1, $2)
 ON CONFLICT (submitter_id, content_hash) DO NOTHING
 RETURNING id`
 
-	// The key-share lock keeps the audio row from being deleted until the
-	// transaction ends. Rows are locked in key order, so a job that deletes
-	// audio and locks it in the same order cannot deadlock with Submit.
 	submitLockAudioSQL = `
 SELECT a.id, a.md5, a.sample_rate, a.bits_per_sample, a.channels, a.total_samples
 FROM audio a
@@ -292,11 +233,6 @@ SELECT DISTINCT * FROM unnest($1::uuid[], $2::uuid[], $3::uuid[])
 ORDER BY 1, 2, 3
 ON CONFLICT DO NOTHING`
 
-	// submitClaimSQL stores the group's observations and claims the group's
-	// distinct (audio, association) pairs. A pair the submitter already
-	// claims gets its last seen moved. New pairs are claimed in group order
-	// while the submitter holds fewer than $7 associations for the audio.
-	// It returns the observations stored and the pairs left unclaimed.
 	submitClaimSQL = `
 WITH g AS (
 	SELECT g.ord - 1 AS position, g.audio_id, r.id AS association_id
@@ -340,10 +276,6 @@ claimed AS (
 SELECT (SELECT count(*) FROM stored), (SELECT count(*) FROM pairs) - (SELECT count(*) FROM claimed)`
 )
 
-// Submit records one group of observations, in order, for a submitter, and
-// updates the submitter's claims from it. The same submitter sending the same
-// group again changes nothing and reports Created false. It returns
-// ErrUnauthorized for an unknown or disabled submitter.
 func (s *Store) Submit(ctx context.Context, submitter SubmitterID, group []Observation) (SubmitResult, error) {
 	if len(group) == 0 || len(group) > MaxGroupSize {
 		return SubmitResult{}, ErrGroupSize
@@ -401,11 +333,6 @@ func (s *Store) Submit(ctx context.Context, submitter SubmitterID, group []Obser
 	return res, err
 }
 
-// lockAudio returns the id of every audio in the group, inserting the
-// missing ones, and holds a lock on each row until the transaction ends so
-// that none is deleted before the observations that reference it are
-// stored. It retries the audio that another transaction inserted or deleted
-// between its statements.
 func lockAudio(ctx context.Context, tx pgx.Tx, group []Observation) (map[model.Identity]int64, error) {
 	ids := make(map[model.Identity]int64, len(group))
 	scan := func(rows pgx.Rows) error {
@@ -468,9 +395,6 @@ func identityArrays(ids []model.Identity) (md5s [][]byte, rates []int32, bits, c
 	return
 }
 
-// contentHash is the SHA-256 of a canonical encoding of the ordered group.
-// Changing the encoding makes old groups look new on resubmission, so it is
-// versioned by its first byte.
 func contentHash(group []Observation) [32]byte {
 	buf := make([]byte, 0, 1+len(group)*(16+4+1+1+8+16+17+17))
 	buf = append(buf, 1)
@@ -510,14 +434,6 @@ func mbid(u pgtype.UUID) (*model.MBID, error) {
 	return &id, err
 }
 
-// lookupSQL answers every query of a batch in one statement. Each query row
-// carries its 1-based index; identity columns are NULL for a bare MD5. Only
-// claims of enabled submitters count, and an audio with none does not match.
-// The few disabled submitters are hashed once per statement rather than
-// joined once per audio.
-// Each query keeps its $6 audio with the most submitters, and each audio its
-// $7 associations with the most submitters, so at most $6 * $7 rows answer
-// one query.
 const lookupSQL = `
 WITH disabled AS (
 	SELECT id FROM submitter WHERE disabled_at IS NOT NULL
@@ -561,10 +477,6 @@ WHERE m.rank <= $6
 ORDER BY m.idx, m.rank, x.submitters DESC, x.first_seen, x.recording_mbid,
          x.release_mbid NULLS FIRST, x.track_mbid NULLS FIRST`
 
-// Lookup answers each query with the audio it matches, one Result per query
-// in input order. An unknown query gets an empty Result. Equal queries are
-// answered once and share one Result. It returns ErrLookupTimeout when the
-// server takes longer than the store's lookup timeout.
 func (s *Store) Lookup(ctx context.Context, queries []Query) ([]Result, error) {
 	if len(queries) > MaxLookupItems {
 		return nil, ErrTooManyItems
@@ -572,7 +484,6 @@ func (s *Store) Lookup(ctx context.Context, queries []Query) ([]Result, error) {
 	if len(queries) == 0 {
 		return []Result{}, nil
 	}
-	// unique[k] is the k-th distinct query; position[i] indexes queries[i]'s.
 	var unique []Query
 	position := make([]int, len(queries))
 	seen := make(map[Query]int, len(queries))
@@ -627,9 +538,6 @@ func (s *Store) Lookup(ctx context.Context, queries []Query) ([]Result, error) {
 	return out, nil
 }
 
-// collectLookup reads lookupSQL's rows into results. The statement returns
-// one audio and one association past each cap, which mark the result
-// truncated and are dropped.
 func collectLookup(rows pgx.Rows, results []Result) error {
 	var (
 		idx           int64

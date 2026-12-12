@@ -1,6 +1,3 @@
-// Package musicbrainz resolves MBIDs to names through the MusicBrainz web
-// service. It sends at most one request per Interval, as MusicBrainz asks of
-// every client, and keeps what it learns in an on-disk cache.
 package musicbrainz
 
 import (
@@ -22,10 +19,8 @@ import (
 
 const DefaultBaseURL = "https://musicbrainz.org"
 
-// ErrNotFound means MusicBrainz has no entity with the MBID.
 var ErrNotFound = errors.New("not in MusicBrainz")
 
-// Release is a release and its tracks, by track MBID and by recording MBID.
 type Release struct {
 	Title      string               `json:"title"`
 	Artist     string               `json:"artist"`
@@ -45,36 +40,30 @@ func (r Release) Track(trackMBID *string, recordingMBID string) (Recording, bool
 	return rec, ok
 }
 
-// Recording is a recording's title and artist credit. Read from a release,
-// they are the track's, as printed on that release.
 type Recording struct {
 	Title  string `json:"title"`
 	Artist string `json:"artist"`
 }
 
 type Client struct {
-	// BaseURL is the web service's origin, such as DefaultBaseURL.
 	BaseURL string
 	// UserAgent names the application and how to reach its authors, as
 	// MusicBrainz requires.
 	UserAgent string
-	// CacheDir holds cached answers; empty means no cache.
-	CacheDir string
-	// CacheFor is how long a cached answer is used.
-	CacheFor time.Duration
-	// Interval is the least time between two requests.
+	CacheDir  string
+	CacheFor  time.Duration
+	// MusicBrainz asks each client for at most one request a second.
 	Interval time.Duration
 	HTTP     *http.Client
 
 	mu   sync.Mutex
-	next time.Time // when the next request may start
+	next time.Time
 }
 
 // maxAttempts bounds the requests for one entity when MusicBrainz answers
 // 503, its answer to a client that is too fast or a server that is busy.
 const maxAttempts = 3
 
-// Release returns the release with its recordings, fetched in one request.
 func (c *Client) Release(ctx context.Context, id model.MBID) (Release, error) {
 	var r Release
 	err := c.get(ctx, "release", id, "recordings+artist-credits", &r, func(body []byte) error {
@@ -99,7 +88,6 @@ func (c *Client) Release(ctx context.Context, id model.MBID) (Release, error) {
 	return r, err
 }
 
-// Recording returns one recording.
 func (c *Client) Recording(ctx context.Context, id model.MBID) (Recording, error) {
 	var r Recording
 	err := c.get(ctx, "recording", id, "artist-credits", &r, func(body []byte) error {
@@ -113,7 +101,6 @@ func (c *Client) Recording(ctx context.Context, id model.MBID) (Recording, error
 	return r, err
 }
 
-// The web service's JSON, as much of it as is read.
 type (
 	wireCredit []struct {
 		Name       string `json:"name"`
@@ -147,16 +134,12 @@ func (w wireCredit) String() string {
 	return b.String()
 }
 
-// cached is a cache file: the entity, or that MusicBrainz does not have it.
 type cached struct {
 	Fetched  time.Time       `json:"fetched"`
 	NotFound bool            `json:"not_found,omitempty"`
 	Value    json.RawMessage `json:"value,omitempty"`
 }
 
-// get answers from the cache when it can, and otherwise fetches
-// /ws/2/<entity>/<id>, parses the body with parse and caches the result,
-// which parse has stored in out.
 func (c *Client) get(ctx context.Context, entity string, id model.MBID, inc string, out any, parse func([]byte) error) error {
 	path := c.cachePath(entity, id)
 	if hit, err := c.readCache(path, out); hit && err != nil {
@@ -214,7 +197,6 @@ func (c *Client) fetch(ctx context.Context, u string) ([]byte, error) {
 	}
 }
 
-// wait blocks until the next request may start, and reserves that slot.
 func (c *Client) wait(ctx context.Context) error {
 	c.mu.Lock()
 	now := time.Now()
@@ -234,8 +216,6 @@ func (c *Client) wait(ctx context.Context) error {
 	}
 }
 
-// backOff pushes the next request back by Retry-After seconds, or by a
-// doubling number of seconds when there is none.
 func (c *Client) backOff(retryAfter string, attempt int) {
 	d := time.Duration(1<<attempt) * time.Second
 	if secs, err := strconv.Atoi(strings.TrimSpace(retryAfter)); err == nil && secs > 0 {
@@ -255,8 +235,6 @@ func (c *Client) cachePath(entity string, id model.MBID) string {
 	return filepath.Join(c.CacheDir, entity, id.String()+".json")
 }
 
-// readCache reports whether path holds a fresh answer, and decodes it into
-// out or returns ErrNotFound.
 func (c *Client) readCache(path string, out any) (bool, error) {
 	if path == "" {
 		return false, nil
@@ -275,8 +253,6 @@ func (c *Client) readCache(path string, out any) (bool, error) {
 	return json.Unmarshal(e.Value, out) == nil, nil
 }
 
-// writeCache stores e at path through a rename, so a reader never sees half
-// a file. A cache that cannot be written only costs requests later.
 func (c *Client) writeCache(path string, e cached) {
 	if path == "" {
 		return

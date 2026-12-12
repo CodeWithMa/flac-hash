@@ -18,18 +18,14 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/scan"
 )
 
-// submitOutcome says what submit did with a file, or why it left it out.
 type submitOutcome string
 
 const (
-	sent      submitOutcome = "sent"
-	wouldSend submitOutcome = "would_send"
-	// notUsable files are left out for the reason in their status.
-	notUsable submitOutcome = "not_usable"
-	// noRecordingMBID files have no MUSICBRAINZ_TRACKID tag.
+	sent            submitOutcome = "sent"
+	wouldSend       submitOutcome = "would_send"
+	notUsable       submitOutcome = "not_usable"
 	noRecordingMBID submitOutcome = "no_recording_mbid"
-	// verifyFailed files failed flac's decode check.
-	verifyFailed submitOutcome = "verify_failed"
+	verifyFailed    submitOutcome = "verify_failed"
 )
 
 type submitFile struct {
@@ -38,8 +34,6 @@ type submitFile struct {
 	SubmitError *string       `json:"submit_error"`
 }
 
-// groupResult is the server's answer to a group: new, or already sent with
-// this key, which changes nothing. A dry run sends nothing.
 type groupResult string
 
 const (
@@ -48,14 +42,11 @@ const (
 	dryRun    groupResult = "dry_run"
 )
 
-// submitGroup is one request: the sendable files of one directory, sorted
-// by path, at most api.MaxItems of them.
 type submitGroup struct {
-	Files         []string    `json:"files"`
-	Result        groupResult `json:"result"`
-	DroppedClaims int         `json:"dropped_claims"`
-	// Request is the body a dry run would have sent.
-	Request *api.SubmissionRequest `json:"request,omitempty"`
+	Files         []string               `json:"files"`
+	Result        groupResult            `json:"result"`
+	DroppedClaims int                    `json:"dropped_claims"`
+	Request       *api.SubmissionRequest `json:"request,omitempty"`
 }
 
 type submitDir struct {
@@ -65,12 +56,9 @@ type submitDir struct {
 }
 
 type submitSummary struct {
-	DryRun bool `json:"dry_run"`
-	Files  int  `json:"files"`
-	// Sent counts the files sent, or that a dry run would send.
-	Sent int `json:"sent"`
-	// Skipped counts the files left out, by scan status for unusable files
-	// and by submit outcome for the others.
+	DryRun          bool   `json:"dry_run"`
+	Files           int    `json:"files"`
+	Sent            int    `json:"sent"`
 	Skipped         counts `json:"skipped"`
 	GroupsCreated   int    `json:"groups_created"`
 	GroupsUnchanged int    `json:"groups_unchanged"`
@@ -89,7 +77,6 @@ first decoded with the flac program to check its audio against its MD5.`
 
 const picardHint = "Tag them with MusicBrainz Picard, https://picard.musicbrainz.org/, then submit again."
 
-// errNoFlac explains how to go on without the flac binary.
 var errNoFlac = errors.New("submit checks each file's audio with the flac program before sending it, " +
 	"and flac was not found on PATH. Install FLAC (the flac package of most systems, or https://xiph.org/flac/) " +
 	"and run submit again, or pass -no-verify to submit without the check")
@@ -217,8 +204,6 @@ func submitCommand(ctx context.Context, args []string, getenv func(string) strin
 	return skipped(r.Summary.Skipped.total(), len(files))
 }
 
-// verify decodes the files at idx with flac, jobs at a time, and marks
-// those that fail. It fails only when flac is missing or ctx ends.
 func verify(ctx context.Context, files []scan.File, plan []submitFile, idx []int, jobs int, stderr io.Writer) error {
 	if _, err := exec.LookPath("flac"); err != nil {
 		return errNoFlac
@@ -265,7 +250,6 @@ func verify(ctx context.Context, files []scan.File, plan []submitFile, idx []int
 	return nil
 }
 
-// haveNo starts the sentence that n files lack a tag.
 func haveNo(n int) string {
 	if n == 1 {
 		return "1 file has"
@@ -278,9 +262,6 @@ func firstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-// warnClearText warns when the API key would go over plain http to another
-// machine. It does not refuse, because on a home network that can be what
-// the operator chose.
 func warnClearText(c *api.Client, stderr io.Writer) {
 	if c.Key == "" || c.Base.Scheme != "http" {
 		return
@@ -293,7 +274,6 @@ func warnClearText(c *api.Client, stderr io.Writer) {
 		"so anyone who can see that traffic can read and reuse it; use an https:// server URL unless you trust the network\n", c.Base.Host)
 }
 
-// explain turns the server's answers to a bad key into advice.
 func explain(err error) error {
 	var e *api.Error
 	if errors.As(err, &e) {

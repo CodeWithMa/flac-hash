@@ -19,24 +19,16 @@ import (
 var migrationFiles embed.FS
 
 const (
-	// migrateLockKey is the pg_advisory_lock key that serialises Migrate
-	// across processes sharing one database.
-	migrateLockKey = 0x666c61632d68 // "flac-h"
+	migrateLockKey = 0x666c61632d68
 
 	// migrateLockTimeout bounds how long a migration waits for a table lock,
 	// so DDL queued behind a long query fails instead of stalling every
 	// query queued behind the DDL.
 	migrateLockTimeout = "5s"
 
-	// noTransactionMarker as a file's first line runs that file outside a
-	// transaction, as CREATE INDEX CONCURRENTLY needs. Such a file must hold
-	// one statement and be safe to rerun, because a crash between running it
-	// and recording it runs it again.
 	noTransactionMarker = "-- migrate:no-transaction"
 )
 
-// ErrMigrationChanged means a migration file differs from the one applied to
-// the database. Applied migrations must never be edited.
 var ErrMigrationChanged = errors.New("applied migration has changed")
 
 type migration struct {
@@ -47,11 +39,6 @@ type migration struct {
 	noTransaction bool
 }
 
-// Migrate brings the schema up to date. It holds an advisory lock while it
-// works, so concurrent callers wait for the first and then find nothing to
-// do. Each migration runs in its own transaction unless it is marked to run
-// outside one. Migrate refuses a database that holds a migration this binary
-// does not know, or one whose recorded checksum differs from the file's.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return migrate(ctx, pool, migrationFiles)
 }
@@ -134,8 +121,6 @@ func apply(ctx context.Context, conn *pgx.Conn, m migration) error {
 	})
 }
 
-// loadMigrations reads migrations/NNNN_name.sql in version order. Versions
-// must start at 1 and have no gaps.
 func loadMigrations(files fs.FS) ([]migration, error) {
 	entries, err := fs.ReadDir(files, "migrations")
 	if err != nil {

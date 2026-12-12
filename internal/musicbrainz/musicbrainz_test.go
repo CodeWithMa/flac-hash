@@ -24,7 +24,6 @@ const (
 const releaseJSON = `{"id":"` + releaseID + `","title":"Album","artist-credit":[{"name":"A","joinphrase":" & "},{"name":"B","joinphrase":""}],
 "media":[{"position":1,"tracks":[{"id":"x","title":"Song (album version)","artist-credit":[],"recording":{"id":"` + recordingID + `","title":"Song","artist-credit":[{"name":"A","joinphrase":""}]}}]}]}`
 
-// fakeMB serves canned answers per request path and records each request.
 type fakeMB struct {
 	mu       sync.Mutex
 	requests []*http.Request

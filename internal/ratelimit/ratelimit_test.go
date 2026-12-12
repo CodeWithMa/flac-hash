@@ -58,7 +58,7 @@ func TestEvictsLeastRecentlyCharged(t *testing.T) {
 	l := ratelimit.New[string](1, 5, 2)
 	l.Allow("a", 5, t0)
 	l.Allow("b", 5, t0)
-	l.Allow("a", 0, t0) // a is now the most recent; b is evicted next
+	l.Allow("a", 0, t0)
 	l.Allow("c", 1, t0)
 	if ok, _ := l.Allow("a", 1, t0); ok {
 		t.Fatal("a was evicted although b was charged less recently")

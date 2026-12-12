@@ -13,26 +13,16 @@ import (
 	"time"
 )
 
-// Client calls a flac-hash server. It waits and retries when the server
-// answers 429, as Retry-After asks.
 type Client struct {
-	// Base is the server's URL; the API's paths are appended to it.
-	Base *url.URL
-	// Key is the API key sent with submissions, or empty to send none.
-	Key       string
-	UserAgent string
-	HTTP      *http.Client
-	// OnRateLimit, when set, is called before each wait for a 429.
+	Base        *url.URL
+	Key         string
+	UserAgent   string
+	HTTP        *http.Client
 	OnRateLimit func(wait time.Duration)
 }
 
-// maxRateLimitWaits bounds how many times in a row one request waits for a
-// 429. The server never asks a client to wait longer than its largest
-// request takes to refill, so only other clients sharing the limit can use
-// these up.
 const maxRateLimitWaits = 30
 
-// ParseBase parses a server URL given by a user.
 func ParseBase(s string) (*url.URL, error) {
 	u, err := url.Parse(s)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
@@ -41,8 +31,6 @@ func ParseBase(s string) (*url.URL, error) {
 	return u, nil
 }
 
-// Lookup sends one lookup of up to MaxItems items and returns one result per
-// item, in order.
 func (c *Client) Lookup(ctx context.Context, items []LookupItem) ([]Result, error) {
 	var resp LookupResponse
 	if err := c.post(ctx, "/v1/lookup", LookupRequest{Items: items}, false, &resp); err != nil {
@@ -54,15 +42,12 @@ func (c *Client) Lookup(ctx context.Context, items []LookupItem) ([]Result, erro
 	return resp.Results, nil
 }
 
-// Submit sends one group of up to MaxItems tracks.
 func (c *Client) Submit(ctx context.Context, tracks []Track) (SubmissionResponse, error) {
 	var resp SubmissionResponse
 	err := c.post(ctx, "/v1/submissions", SubmissionRequest{Tracks: tracks}, true, &resp)
 	return resp, err
 }
 
-// post sends body as JSON and decodes a 2xx answer into out. Any other
-// answer is returned as an *Error.
 func (c *Client) post(ctx context.Context, path string, body any, withKey bool, out any) error {
 	b, err := json.Marshal(body)
 	if err != nil {
@@ -119,8 +104,6 @@ func decodeResponse(resp *http.Response, out any) error {
 	return e.Error
 }
 
-// retryAfter reads a Retry-After header in seconds or as a date. It waits
-// at least a second and at most ten minutes.
 func retryAfter(h string, now time.Time) time.Duration {
 	wait := time.Second
 	if secs, err := strconv.Atoi(strings.TrimSpace(h)); err == nil {

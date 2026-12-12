@@ -31,7 +31,6 @@ func md5Of(s string) model.MD5 {
 	return model.MD5(h[:16])
 }
 
-// mbidOf derives a stable MBID from a label, so tests can name recordings.
 func mbidOf(s string) model.MBID {
 	h := sha256.Sum256([]byte("mbid:" + s))
 	id, err := model.MBIDFromBytes([16]byte(h[:16]))
@@ -87,8 +86,6 @@ func lookup(t *testing.T, s *store.Store, queries ...store.Query) []store.Result
 	return res
 }
 
-// associations looks up one identity and returns its associations, or nil
-// when it does not match.
 func associations(t *testing.T, s *store.Store, id model.Identity) []store.Association {
 	t.Helper()
 	res := lookup(t, s, store.QueryIdentity(id))[0].Matches
@@ -114,7 +111,6 @@ func (a assoc) String() string {
 	return fmt.Sprintf("{%s %s %s ×%d}", a.recording, a.release, a.track, a.submitters)
 }
 
-// describe renders associations with the labels used to build their MBIDs.
 func describe(as []store.Association, labels ...string) []assoc {
 	names := map[model.MBID]string{}
 	for _, l := range labels {
@@ -247,7 +243,6 @@ func TestSameMD5DifferentParametersAreDifferentAudio(t *testing.T) {
 		bare = append(bare, match.Audio)
 	}
 	if want := []model.Identity{cd, longer, hiRes}; fmt.Sprint(bare) != fmt.Sprint(want) {
-		// Ordered by sample rate, then the other parameters.
 		t.Errorf("bare MD5 matched %v, want %v", bare, want)
 	}
 	if got := res[1].Matches; len(got) != 1 || got[0].Audio != hiRes {
@@ -273,12 +268,11 @@ func TestBulkLookupKeepsInputOrder(t *testing.T) {
 		t.Fatal("first submission reported not new")
 	}
 
-	// want[i] is the recording label item i must match, or "" for no match.
 	rng := rand.New(rand.NewPCG(1, 2))
 	queries := make([]store.Query, store.MaxLookupItems)
 	want := make([]string, len(queries))
 	for i := range queries {
-		k := rng.IntN(len(known) / 4) // a small range, so items repeat
+		k := rng.IntN(len(known) / 4)
 		switch i % 4 {
 		case 0:
 			queries[i], want[i] = store.QueryIdentity(known[k]), fmt.Sprint("rec", k)
@@ -355,7 +349,6 @@ func TestResubmittingIsANoOp(t *testing.T) {
 	}
 	wantAssociations(t, associations(t, s, y), []assoc{{"ry", "album", "t2", 1}}, "ry", "album", "t2")
 
-	// Any change to the group makes it a different group.
 	changed := []store.Observation{group[0], group[1]}
 	changed[1].Track = nil
 	if !submit(t, s, alice, changed...) {
@@ -413,7 +406,6 @@ func TestCountsDistinctSubmitters(t *testing.T) {
 	z := identity(t, md5Of("z"), 44100, 30)
 	xAsA := store.Observation{Audio: x, Recording: mbidOf("A")}
 
-	// Alice's two groups overlap on x.
 	submit(t, s, alice, xAsA, store.Observation{Audio: y, Recording: mbidOf("Y")})
 	submit(t, s, alice, xAsA, store.Observation{Audio: z, Recording: mbidOf("Z")})
 	wantAssociations(t, associations(t, s, x), []assoc{{"A", "-", "-", 1}}, "A")
@@ -421,7 +413,6 @@ func TestCountsDistinctSubmitters(t *testing.T) {
 	submit(t, s, bob, xAsA)
 	wantAssociations(t, associations(t, s, x), []assoc{{"A", "-", "-", 2}}, "A")
 
-	// Carol disagrees, twice over, and later Bob agrees with her too.
 	submit(t, s, carol, store.Observation{Audio: x, Recording: mbidOf("B")})
 	submit(t, s, carol, store.Observation{Audio: x, Recording: mbidOf("C")})
 	submit(t, s, bob, store.Observation{Audio: x, Recording: mbidOf("C")})
@@ -457,7 +448,7 @@ func TestOptionalIDsGroupExactly(t *testing.T) {
 	wantAssociations(t, associations(t, s, x), []assoc{
 		{"R", "L", "-", 3},
 		{"R", "-", "-", 2},
-		{"R", "L", "T", 1}, // ties keep the order they were first seen
+		{"R", "L", "T", 1},
 		{"R", "-", "T", 1},
 	}, "R", "L", "T")
 }
@@ -520,8 +511,6 @@ func TestConcurrentSubmissionsShareNewAudio(t *testing.T) {
 	var observations int
 	var wg sync.WaitGroup
 	for i, who := range ids {
-		// Each submitter sends its own overlapping subset in its own order,
-		// and every submitter sends audio[0].
 		group := []store.Observation{{Audio: audio[0], Recording: mbidOf("R")}}
 		for _, k := range rand.New(rand.NewPCG(uint64(i), 0)).Perm(tracks)[:tracks*3/4] {
 			if k != 0 {

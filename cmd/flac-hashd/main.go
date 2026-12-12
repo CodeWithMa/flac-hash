@@ -1,4 +1,3 @@
-// Command flac-hashd serves the flac-hash API and runs its operator commands.
 package main
 
 import (
@@ -39,7 +38,6 @@ flag name in upper case with - as _, such as FLAC_HASHD_DATABASE_URL. A flag
 on the command line wins. Run flac-hashd <command> -h for its flags.
 `
 
-// errUsage marks an error in how the command was called.
 var errUsage = errors.New("usage")
 
 func main() {
@@ -91,8 +89,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	return fmt.Errorf("%w: unknown command %q", errUsage, cmd)
 }
 
-// command is one subcommand's flags, with the database URL that all but
-// healthcheck take. databaseURL is nil for a command without a database.
 type command struct {
 	*flag.FlagSet
 	databaseURL *string
@@ -108,8 +104,6 @@ func envName(flagName string) string {
 	return "FLAC_HASHD_" + strings.ToUpper(strings.ReplaceAll(flagName, "-", "_"))
 }
 
-// parse parses args, then sets each flag not on the command line from its
-// environment variable, and returns the positional arguments.
 func (c command) parse(args []string, getenv func(string) string) ([]string, error) {
 	c.Usage = func() {
 		_, _ = fmt.Fprintf(c.Output(), "usage of %s:\n", c.Name())
@@ -156,8 +150,6 @@ func (c command) connect(ctx context.Context) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// Defaults for the rate limits. One client looks up a 50,000-track library
-// in about four minutes: the first 2,000 items at once, then 200 a second.
 const (
 	defaultLookupRate  = 200
 	defaultLookupBurst = 2000
@@ -253,8 +245,6 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	return nil
 }
 
-// healthcheck asks the server that serve -listen started on this machine
-// for GET /healthz, so a container health check needs no shell or curl.
 func healthcheck(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("flac-hashd healthcheck", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -331,7 +321,6 @@ func createSubmitter(ctx context.Context, args []string, getenv func(string) str
 	return nil
 }
 
-// submitterCommand parses a command that takes one submitter ID.
 func submitterCommand(ctx context.Context, name string, args []string, getenv func(string) string, stderr io.Writer) (*store.Store, store.SubmitterID, func(), error) {
 	c := newCommand("submitter "+name, stderr)
 	rest, err := c.parse(args, getenv)

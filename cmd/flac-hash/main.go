@@ -1,5 +1,3 @@
-// Command flac-hash scans a FLAC library, looks its files up on a flac-hash
-// server, and submits their MusicBrainz IDs.
 package main
 
 import (
@@ -21,7 +19,6 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/musicbrainz"
 )
 
-// version is set at build time with -ldflags "-X main.version=...".
 var version = "0.1.0"
 
 func userAgent() string {
@@ -56,9 +53,7 @@ exit status:
 `
 
 var (
-	// errUsage marks an error in how the command was called.
-	errUsage = errors.New("usage")
-	// errSkipped marks a command that finished but skipped some files.
+	errUsage   = errors.New("usage")
 	errSkipped = errors.New("skipped")
 )
 
@@ -108,7 +103,6 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	return fmt.Errorf("%w: unknown command %q", errUsage, cmd)
 }
 
-// command is one subcommand's flags, with the ones every command takes.
 type command struct {
 	*flag.FlagSet
 	json *bool
@@ -136,9 +130,6 @@ func envName(flagName string) string {
 	return "FLAC_HASH_" + strings.ToUpper(strings.ReplaceAll(flagName, "-", "_"))
 }
 
-// parse parses args, then sets each flag not on the command line from its
-// environment variable, and returns the paths, of which there must be one
-// or more.
 func (c command) parse(args []string, getenv func(string) string) ([]string, error) {
 	if err := c.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -171,12 +162,10 @@ func (c command) parse(args []string, getenv func(string) string) ([]string, err
 	return c.Args(), nil
 }
 
-// serverFlag adds -server, which lookup and submit need.
 func (c command) serverFlag() *string {
 	return c.String("server", "", "the flac-hash server's URL, such as https://flac-hash.example.org; there is no public server yet")
 }
 
-// newClient returns a client for the server URL s, which must be set.
 func newClient(s string, stderr io.Writer) (*api.Client, error) {
 	if s == "" {
 		return nil, fmt.Errorf("%w: set -server or %s to the flac-hash server's URL; there is no default, because no public server exists yet", errUsage, envName("server"))
@@ -195,8 +184,6 @@ func newClient(s string, stderr io.Writer) (*api.Client, error) {
 	}, nil
 }
 
-// readKey returns the API key from the file at path, or else from
-// FLAC_HASH_API_KEY, or "" when neither is set.
 func readKey(path string, getenv func(string) string) (string, error) {
 	if path == "" {
 		return strings.TrimSpace(getenv("FLAC_HASH_API_KEY")), nil

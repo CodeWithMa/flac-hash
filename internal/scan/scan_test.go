@@ -62,11 +62,11 @@ func TestPathsWalksTreesInOrder(t *testing.T) {
 	write(t, "lib/c/04.flac", good)
 	write(t, "elsewhere/05.flac", good)
 	write(t, "loose.wav", good)
-	symlink(t, "..", "lib/c/loop")                  // a loop back to lib
-	symlink(t, "../../elsewhere", "lib/c/linked")   // a directory outside the tree
-	symlink(t, "../b/01.FLAC", "lib/c/again.flac")  // a file already found
-	symlink(t, "missing.flac", "lib/c/broken.flac") // a dangling link
-	symlink(t, "missing", "lib/c/broken.jpg")       // a dangling link that is no FLAC file
+	symlink(t, "..", "lib/c/loop")
+	symlink(t, "../../elsewhere", "lib/c/linked")
+	symlink(t, "../b/01.FLAC", "lib/c/again.flac")
+	symlink(t, "missing.flac", "lib/c/broken.flac")
+	symlink(t, "missing", "lib/c/broken.jpg")
 
 	want := []found{
 		{"loose.wav", scan.Usable},

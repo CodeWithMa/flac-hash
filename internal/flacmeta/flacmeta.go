@@ -1,5 +1,3 @@
-// Package flacmeta reads the identity and MusicBrainz IDs of a FLAC file from
-// its metadata blocks. It never reads the audio frames.
 package flacmeta
 
 import (
@@ -16,34 +14,22 @@ import (
 )
 
 var (
-	// ErrNotFLAC means the input does not start with the fLaC marker, after
-	// an optional ID3v2 tag.
-	ErrNotFLAC = errors.New("not a FLAC file")
-	// ErrCorrupt means the metadata is truncated or breaks the format.
-	ErrCorrupt = errors.New("truncated or corrupt FLAC metadata")
-	// ErrConflictingTags means one MBID tag appears more than once with
-	// different valid values.
+	ErrNotFLAC         = errors.New("not a FLAC file")
+	ErrCorrupt         = errors.New("truncated or corrupt FLAC metadata")
 	ErrConflictingTags = errors.New("conflicting values")
 )
 
-// Info is what one FLAC file says about itself. Tag keys match case-blind,
-// and every VORBIS_COMMENT block counts. A key that appears more than once
-// yields the MBID its well-formed values agree on. An MBID is nil when its
-// tag is absent, when every value is malformed, or when well-formed values
-// disagree. Each malformed value and each disagreement adds a warning.
 type Info struct {
 	Identity  model.Identity
-	Recording *model.MBID // MUSICBRAINZ_TRACKID
-	Release   *model.MBID // MUSICBRAINZ_ALBUMID
-	Track     *model.MBID // MUSICBRAINZ_RELEASETRACKID
+	Recording *model.MBID
+	Release   *model.MBID
+	Track     *model.MBID
 	Warnings  []TagWarning
 }
 
-// TagWarning reports an MBID tag that was ignored. Err is
-// model.ErrInvalidMBID or ErrConflictingTags.
 type TagWarning struct {
-	Key   string // upper case, as in mbidKeys
-	Value string // at most maxCommentPrefix bytes of the raw value
+	Key   string
+	Value string
 	Err   error
 }
 
@@ -51,13 +37,12 @@ func (w TagWarning) String() string {
 	return fmt.Sprintf("ignoring %s=%q: %v", w.Key, w.Value, w.Err)
 }
 
-// ReadFile opens path and reads it with Read.
 func ReadFile(path string) (Info, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Info{}, err
 	}
-	defer func() { _ = f.Close() }() // read-only, nothing to flush
+	defer func() { _ = f.Close() }()
 	info, err := Read(f)
 	if err != nil {
 		return Info{}, fmt.Errorf("%s: %w", path, err)
@@ -65,9 +50,6 @@ func ReadFile(path string) (Info, error) {
 	return info, nil
 }
 
-// Read parses the metadata blocks at the start of r. Errors match ErrNotFLAC,
-// ErrCorrupt, model.ErrMD5Unset or model.ErrTotalSamplesUnknown with
-// errors.Is, or are read errors from r.
 func Read(r io.Reader) (Info, error) {
 	br := bufio.NewReader(r)
 	if err := skipID3v2(br); err != nil {
@@ -129,12 +111,9 @@ const (
 	blockInvalid       = 127
 
 	streamInfoLength = 34
-	// The longest comment an MBID tag can be is 27 bytes of key, "=" and
-	// 36 bytes of UUID. Longer comments are read only this far.
 	maxCommentPrefix = 256
 )
 
-// mbidKeys are the Vorbis comment keys whose values are collected.
 var mbidKeys = []string{"MUSICBRAINZ_TRACKID", "MUSICBRAINZ_ALBUMID", "MUSICBRAINZ_RELEASETRACKID"}
 
 func readStreamInfo(r *io.LimitedReader) (model.Identity, error) {
@@ -162,10 +141,6 @@ func readStreamInfo(r *io.LimitedReader) (model.Identity, error) {
 	return id, err
 }
 
-// readVorbisComment appends the values of mbidKeys found in the block to
-// tags. r stops at the end of the block, so a length that overruns it reads
-// to EOF. A comment is read no more than maxCommentPrefix bytes far, so
-// nothing is allocated from an untrusted length.
 func readVorbisComment(r *io.LimitedReader, tags map[string][]string) error {
 	vendor, err := readUint32LE(r)
 	if err != nil {
@@ -212,8 +187,6 @@ func readUint32LE(r io.Reader) (int64, error) {
 	return int64(binary.LittleEndian.Uint32(b[:])), nil
 }
 
-// pickMBID returns the MBID that every well-formed value of key agrees on.
-// Malformed values and disagreement are reported in warnings.
 func pickMBID(key string, tags map[string][]string, warnings *[]TagWarning) *model.MBID {
 	var picked *model.MBID
 	conflict := false
@@ -235,7 +208,6 @@ func pickMBID(key string, tags map[string][]string, warnings *[]TagWarning) *mod
 	return picked
 }
 
-// skipID3v2 discards an ID3v2 tag at the start of br, if there is one.
 func skipID3v2(br *bufio.Reader) error {
 	h, err := br.Peek(10)
 	if err != nil || string(h[:3]) != "ID3" {

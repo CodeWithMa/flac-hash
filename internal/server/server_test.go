@@ -72,7 +72,6 @@ func newHarness(t *testing.T, configure ...func(*server.Config)) *harness {
 	return &harness{t, pool, st, server.New(cfg), logs}
 }
 
-// do sends a request from peer. headers alternate names and values.
 func (h *harness) do(method, path, body string, headers ...string) *httptest.ResponseRecorder {
 	h.t.Helper()
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -128,7 +127,6 @@ func wantStatus(t *testing.T, w *httptest.ResponseRecorder, status int) {
 	}
 }
 
-// wantJSON checks the body equals want as JSON values.
 func wantJSON(t *testing.T, w *httptest.ResponseRecorder, status int, want string) {
 	t.Helper()
 	wantStatus(t, w, status)
@@ -244,7 +242,6 @@ func TestDroppedClaimsAreReported(t *testing.T) {
 	wantJSON(t, w, http.StatusCreated, `{"created":true,"dropped_claims":2}`)
 }
 
-// matchedRates returns, for each result, the sample rates of its matches.
 func matchedRates(t *testing.T, w *httptest.ResponseRecorder) [][]int {
 	t.Helper()
 	wantStatus(t, w, http.StatusOK)
@@ -297,7 +294,6 @@ func TestBareMD5MatchesEveryIdentityFullMatchesOne(t *testing.T) {
 	w := h.do("POST", "/v1/lookup", fmt.Sprintf(`{"items":[{"md5":%q},{%s},{%s},{%s}]}`,
 		md5Of("a"), identityJSON("a", 48000), identityJSON("a", 44100), identityJSON("a", 96000)))
 	got := matchedRates(t, w)
-	// The bare MD5 lists the audio with the most submitters first.
 	want := [][]int{{44100, 48000}, {48000}, {44100}, {}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("results %v, want %v", got, want)
@@ -383,7 +379,6 @@ func TestMediaTypeAndBodySize(t *testing.T) {
 			t.Errorf("%s refused application/json with a charset", path)
 		}
 
-		// Declared too large, and too large with no declared length.
 		big := `{"items":[` + strings.Repeat(" ", 2<<20) + `]}`
 		wantError(t, h.do("POST", path, big, "Authorization", auth), http.StatusRequestEntityTooLarge, "body_too_large", "")
 		r := httptest.NewRequest("POST", path, io.MultiReader(strings.NewReader(big)))
@@ -397,8 +392,6 @@ func TestMediaTypeAndBodySize(t *testing.T) {
 	}
 }
 
-// TestFullSizeRequestsFitTheCap sends the largest valid requests, indented,
-// with every value at its longest, and expects them under the body cap.
 func TestFullSizeRequestsFitTheCap(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -462,7 +455,6 @@ func TestSubmissionAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantError(t, h.submit(key, body), http.StatusUnauthorized, "invalid_api_key", "")
-	// Lookups need no key, and ignore one.
 	wantStatus(t, h.do("POST", "/v1/lookup", `{"items":[]}`, "Authorization", "Bearer nope"), http.StatusOK)
 }
 
@@ -481,12 +473,10 @@ func TestNoKeyRequiredMode(t *testing.T) {
 	body := fmt.Sprintf(`{"tracks":[{%s,"recording_mbid":%q}]}`, identityJSON("a", 44100), mbidOf("r"))
 	wantJSON(t, h.do("POST", "/v1/submissions", body), http.StatusCreated, `{"created":true,"dropped_claims":0}`)
 	wantJSON(t, h.do("POST", "/v1/submissions", body), http.StatusOK, `{"created":false,"dropped_claims":0}`)
-	// A keyed submitter still counts as a distinct submitter.
 	wantStatus(t, h.submit(h.key("alice"), body), http.StatusCreated)
 	if n := countSubmitters(t, h.do("GET", "/v1/audio/"+md5Of("a"), "")); n != 2 {
 		t.Fatalf("%d submitters, want anonymous and alice", n)
 	}
-	// A key that is given is still checked.
 	wantError(t, h.submit("nope", body), http.StatusUnauthorized, "invalid_api_key", "")
 
 	var credited store.SubmitterID
@@ -550,14 +540,11 @@ func TestForwardedHeaderIsTrustedOnlyWhenNamed(t *testing.T) {
 
 	direct := newHarness(t, limit)
 	wantStatus(t, direct.do("GET", "/v1/audio/"+md5Of("a"), "", "X-Forwarded-For", "192.0.2.1"), http.StatusOK)
-	// Without opting in, a different forwarded address is the same peer.
 	wantStatus(t, direct.do("GET", "/v1/audio/"+md5Of("a"), "", "X-Forwarded-For", "192.0.2.2"), http.StatusTooManyRequests)
 
 	proxied := newHarness(t, limit, func(c *server.Config) { c.ClientIPHeader = "X-Forwarded-For" })
 	wantStatus(t, proxied.do("GET", "/v1/audio/"+md5Of("a"), "", "X-Forwarded-For", "192.0.2.1"), http.StatusOK)
 	wantStatus(t, proxied.do("GET", "/v1/audio/"+md5Of("a"), "", "X-Forwarded-For", "192.0.2.2"), http.StatusOK)
-	// The proxy appends the address it saw, so only the last entry counts;
-	// a client cannot escape its limit by prepending addresses.
 	wantStatus(t, proxied.do("GET", "/v1/audio/"+md5Of("a"), "", "X-Forwarded-For", "10.9.9.9, 192.0.2.1"), http.StatusTooManyRequests)
 	wantStatus(t, proxied.do("GET", "/v1/audio/"+md5Of("a"), "", "X-Forwarded-For", "10.9.9.9", "X-Forwarded-For", "192.0.2.2"), http.StatusTooManyRequests)
 }
@@ -575,7 +562,6 @@ func TestSubmitRateLimitIsPerKey(t *testing.T) {
 	if w.Header().Get("Retry-After") != "100" {
 		t.Errorf("Retry-After %q, want 100", w.Header().Get("Retry-After"))
 	}
-	// Same address, different key.
 	wantStatus(t, h.submit(bob, two), http.StatusCreated)
 }
 
@@ -674,9 +660,6 @@ func TestLogsHaveRouteAndStatus(t *testing.T) {
 	}
 }
 
-// TestNothingIdentifiesClients runs every kind of request with a distinctive
-// address, key and submitter name, and looks for them, or any submitter
-// identifier, in every response and log line.
 func TestNothingIdentifiesClients(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(c *server.Config) {

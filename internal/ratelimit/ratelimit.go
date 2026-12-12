@@ -1,5 +1,3 @@
-// Package ratelimit keeps one token bucket per client in memory, for a
-// bounded number of clients.
 package ratelimit
 
 import (
@@ -9,18 +7,13 @@ import (
 	"time"
 )
 
-// Limiter charges requests against a token bucket per key. A bucket holds at
-// most Burst tokens and refills at Rate tokens per second. At most MaxKeys
-// buckets are kept; a new key past that evicts the least recently charged
-// one, which then starts again from a full bucket. It is safe for concurrent
-// use.
 type Limiter[K comparable] struct {
 	rate, burst float64
 	maxKeys     int
 
 	mu      sync.Mutex
-	buckets map[K]*list.Element // of *bucket[K]
-	lru     list.List           // front is the most recently charged
+	buckets map[K]*list.Element
+	lru     list.List
 }
 
 type bucket[K comparable] struct {
@@ -29,15 +22,10 @@ type bucket[K comparable] struct {
 	at     time.Time
 }
 
-// New returns a Limiter. rate must be positive, and burst at least the
-// largest cost a caller will charge, or that charge never succeeds.
 func New[K comparable](rate, burst float64, maxKeys int) *Limiter[K] {
 	return &Limiter[K]{rate: rate, burst: burst, maxKeys: maxKeys, buckets: make(map[K]*list.Element)}
 }
 
-// Allow takes cost tokens from key's bucket at time now. When the bucket
-// holds too few, it takes nothing and returns how long until it will hold
-// enough.
 func (l *Limiter[K]) Allow(key K, cost float64, now time.Time) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -66,7 +54,6 @@ func (l *Limiter[K]) Allow(key K, cost float64, now time.Time) (bool, time.Durat
 	return false, time.Duration(math.Ceil(wait * float64(time.Second)))
 }
 
-// Len returns the number of buckets kept.
 func (l *Limiter[K]) Len() int {
 	l.mu.Lock()
 	defer l.mu.Unlock()

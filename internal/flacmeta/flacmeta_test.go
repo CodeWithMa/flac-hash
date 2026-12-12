@@ -200,7 +200,7 @@ const (
 
 func TestReadTags(t *testing.T) {
 	type want struct {
-		recording, release, track string // "" means nil
+		recording, release, track string
 		warnings                  map[string]error
 	}
 	for _, c := range []struct {

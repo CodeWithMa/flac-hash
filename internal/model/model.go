@@ -1,6 +1,3 @@
-// Package model holds the domain types shared by the server, the store and
-// the CLI. Values are parsed once at the boundary. A value of these types
-// obtained from a constructor is always valid.
 package model
 
 import (
@@ -17,11 +14,8 @@ var (
 	ErrOutOfRange          = errors.New("stream parameter out of range")
 )
 
-// MD5 is the STREAMINFO MD5 of the decoded audio. The all-zero value means
-// the encoder did not set it.
 type MD5 [16]byte
 
-// ParseMD5 parses 32 hex digits in either case.
 func ParseMD5(s string) (MD5, error) {
 	var m MD5
 	if len(s) != 2*len(m) {
@@ -37,12 +31,8 @@ func (m MD5) String() string { return hex.EncodeToString(m[:]) }
 
 func (m MD5) IsUnset() bool { return m == MD5{} }
 
-// MBID is a MusicBrainz identifier: a UUID other than the nil UUID. The zero
-// MBID is never returned by ParseMBID, so optional MBIDs are *MBID.
 type MBID struct{ uuid [16]byte }
 
-// ParseMBID accepts the hyphenated 8-4-4-4-12 form in either case and rejects
-// the nil UUID.
 func ParseMBID(s string) (MBID, error) {
 	if len(s) != 36 || s[8] != '-' || s[13] != '-' || s[18] != '-' || s[23] != '-' {
 		return MBID{}, fmt.Errorf("%w: %q is not a UUID", ErrInvalidMBID, s)
@@ -65,8 +55,6 @@ func ParseMBID(s string) (MBID, error) {
 	return id, nil
 }
 
-// MBIDFromBytes builds an MBID from the 16 bytes of a UUID and rejects the
-// nil UUID.
 func MBIDFromBytes(b [16]byte) (MBID, error) {
 	if b == [16]byte{} {
 		return MBID{}, fmt.Errorf("%w: nil UUID", ErrInvalidMBID)
@@ -74,10 +62,8 @@ func MBIDFromBytes(b [16]byte) (MBID, error) {
 	return MBID{b}, nil
 }
 
-// Bytes returns the 16 bytes of the UUID.
 func (id MBID) Bytes() [16]byte { return id.uuid }
 
-// String returns the canonical lowercase hyphenated form.
 func (id MBID) String() string {
 	h := hex.EncodeToString(id.uuid[:])
 	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
@@ -93,9 +79,6 @@ const (
 	MaxTotalSamples  = 1<<36 - 1
 )
 
-// Identity names one audio stream. Two files carry the same audio exactly
-// when their identities are equal. The zero Identity is not valid; build one
-// with NewIdentity.
 type Identity struct {
 	md5           MD5
 	sampleRate    uint32

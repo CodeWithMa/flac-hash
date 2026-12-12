@@ -12,7 +12,6 @@ check: build test lint licenses
 build:
 	go build -o bin/ $(BINARIES)
 
-# Starts a throwaway Postgres in podman for the tests and removes it after.
 test:
 	./scripts/with-postgres.sh go test ./...
 

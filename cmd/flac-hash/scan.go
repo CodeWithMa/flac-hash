@@ -16,9 +16,6 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/scan"
 )
 
-// scannedFile is one file as every command reports it: where it is, whether
-// it is usable, and what it says about itself. Identity and Tags are set
-// when Status is ok; Error says why not otherwise.
 type scannedFile struct {
 	Path     string        `json:"path"`
 	Status   scan.Status   `json:"status"`
@@ -28,7 +25,6 @@ type scannedFile struct {
 	Warnings []string      `json:"warnings"`
 }
 
-// tags are the MBIDs a file's tags give, null when absent.
 type tags struct {
 	RecordingMBID *string `json:"recording_mbid"`
 	ReleaseMBID   *string `json:"release_mbid"`
@@ -61,8 +57,6 @@ func newScannedFile(f scan.File) scannedFile {
 	return s
 }
 
-// byDir splits files, which scan.Paths sorts by directory, into one slice
-// per directory.
 func byDir(files []scan.File) [][]scan.File {
 	var dirs [][]scan.File
 	for i, f := range files {
@@ -74,7 +68,6 @@ func byDir(files []scan.File) [][]scan.File {
 	return dirs
 }
 
-// counts is a tally by reason, encoded as a JSON object with sorted keys.
 type counts map[string]int
 
 func (c counts) total() int {
@@ -98,7 +91,6 @@ func (c counts) String() string {
 	return strings.Join(parts, ", ")
 }
 
-// nouns writes n and noun, adding an s unless n is 1.
 func nouns(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun
@@ -106,7 +98,6 @@ func nouns(n int, noun string) string {
 	return fmt.Sprintf("%d %ss", n, noun)
 }
 
-// skipped returns errSkipped when n of total files were skipped.
 func skipped(n, total int) error {
 	if n == 0 {
 		return nil
@@ -192,9 +183,8 @@ func (r scanReport) writeText(w io.Writer) error {
 	return tw.Flush()
 }
 
-// writeNotes writes a file's error and tag warnings, one per line, after
-// its directory's table. A line without tabs ends a tabwriter column block,
-// so notes inside the table would break its alignment.
+// A line without tabs ends a tabwriter column block, so notes inside the
+// table would break its alignment.
 func writeNotes(w io.Writer, f scannedFile) {
 	name := filepath.Base(f.Path)
 	if f.Error != nil {
@@ -228,8 +218,6 @@ func writeJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// progress reports how far a long step has come, at most every few
-// seconds, so a short run prints nothing.
 type progress struct {
 	mu    sync.Mutex
 	w     io.Writer

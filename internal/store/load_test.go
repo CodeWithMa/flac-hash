@@ -1,7 +1,5 @@
 //go:build loadtest
 
-// Loads a synthetic dataset and measures lookups and submits against it. Run
-// it with scripts/bench-store.sh. It is not part of `make check`.
 package store
 
 import (
@@ -27,7 +25,7 @@ import (
 
 const (
 	groupSize = 12
-	passes    = 3 // each group is submitted by this many submitters
+	passes    = 3
 )
 
 func envInt(name string, def int) int {
@@ -63,12 +61,6 @@ func TestLoad(t *testing.T) {
 	t.Logf("RebuildClaims of the loaded history: %v", time.Since(start).Round(time.Millisecond))
 }
 
-// load writes audioRows audio rows, 1000 submitters, and passes submissions
-// of every 12-track group, each pass by a different submitter. Pass 1 leaves
-// out release and track on a third of the groups, and pass 2 reports another
-// recording for a tenth of the tracks. Track i of the load has association
-// i+1, i+1+audioRows without release and track, and i+1+2*audioRows with the
-// other recording. Claims are derived with rebuildSQL.
 func load(t *testing.T, pool *pgxpool.Pool, audioRows int) {
 	ctx := context.Background()
 	groups := audioRows / groupSize
@@ -143,7 +135,6 @@ func load(t *testing.T, pool *pgxpool.Pool, audioRows int) {
 	t.Logf("relation sizes: %s", strings.Join(sizes, ", "))
 }
 
-// loadedAudio returns the identity of the i-th loaded audio, 1-based.
 func loadedAudio(t *testing.T, i int) model.Identity {
 	sum := sha256.Sum256([]byte("audio" + strconv.Itoa(i)))
 	rate, bits := uint32(44100), uint8(16)
@@ -157,8 +148,6 @@ func loadedAudio(t *testing.T, i int) model.Identity {
 	return id
 }
 
-// lookupBatch is 1000 random items: 45% full identities, 45% bare MD5s of
-// loaded audio, and 10% unknown MD5s.
 func lookupBatch(t *testing.T, rng *rand.Rand, audioRows int) []Query {
 	queries := make([]Query, MaxLookupItems)
 	for i := range queries {
@@ -218,7 +207,6 @@ func timeLookups(t *testing.T, s *Store, rng *rand.Rand, audioRows int) {
 	for i := range batches {
 		batches[i] = lookupBatch(t, rng, audioRows)
 	}
-	// Warm the pool's connections and the statement cache.
 	if _, err := s.Lookup(ctx, batches[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +250,6 @@ func timeLookups(t *testing.T, s *Store, rng *rand.Rand, audioRows int) {
 	}
 }
 
-// submitGroup is 12 tracks: half already-loaded audio, half new audio.
 func submitGroup(t *testing.T, rng *rand.Rand, audioRows int) []Observation {
 	group := make([]Observation, groupSize)
 	for i := range group {
@@ -281,8 +268,6 @@ func submitGroup(t *testing.T, rng *rand.Rand, audioRows int) []Observation {
 	return group
 }
 
-// explainSubmit shows the plans of Submit's statements for one group,
-// inside a transaction that is rolled back.
 func explainSubmit(t *testing.T, pool *pgxpool.Pool, rng *rand.Rand, audioRows int) {
 	ctx := context.Background()
 	tx, err := pool.Begin(ctx)

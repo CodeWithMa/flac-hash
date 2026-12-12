@@ -506,3 +506,36 @@ func TestCountsOfOneAreSingular(t *testing.T) {
 		}
 	}
 }
+
+func TestSubmitWarnsWhenTheKeyWouldTravelInClearText(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.write(tagged("album/01.flac", 1, 1))
+	const warning = "warning: the API key is sent unencrypted"
+
+	_, stderr := w.mustRun(0, "submit", "album")
+	if strings.Contains(stderr, warning) {
+		t.Errorf("warned for a loopback server:\n%s", stderr)
+	}
+	for _, c := range []struct {
+		server string
+		warn   bool
+	}{
+		{"http://flac-hash.invalid", true},
+		{"https://flac-hash.invalid", false},
+		{"http://localhost:1", false},
+		{"http://[::1]:1", false},
+	} {
+		w.env["FLAC_HASH_SERVER"] = c.server
+		_, stderr := w.mustRun(1, "submit", "album")
+		if got := strings.Contains(stderr, warning); got != c.warn {
+			t.Errorf("submit to %s: warned %v, want %v\n%s", c.server, got, c.warn, stderr)
+		}
+	}
+
+	w.env["FLAC_HASH_SERVER"] = "http://flac-hash.invalid"
+	delete(w.env, "FLAC_HASH_API_KEY")
+	_, stderr = w.mustRun(1, "submit", "album")
+	if strings.Contains(stderr, warning) {
+		t.Errorf("warned without a key:\n%s", stderr)
+	}
+}

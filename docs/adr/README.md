@@ -27,3 +27,4 @@ Each file records one decision made for flac-hash: its context, the decision, th
 23. [Pin the tools in Nix and test against real Postgres and FLAC](0023-development-environment.md)
 24. [Name the project flac-hash](0024-names.md)
 25. [Leave hosting, dumps, and sign-up out of the MVP](0025-mvp-scope.md)
+26. [Run a public example server on an Oracle Cloud free VM](0026-public-example-server.md)

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"os"
+
+	_ "github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {

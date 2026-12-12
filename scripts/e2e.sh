@@ -13,9 +13,10 @@
 # It needs podman, podman-compose and curl from the host, and network access
 # to pull images and Go modules. Uncommitted changes are not tested.
 #
-# The clone, the compose project with its containers and volume, and the
-# image it builds are removed when the script exits, on success, failure or
-# a signal. Only SIGKILL skips that; then run
+# The clone, the compose project with its containers and volume, the image
+# it builds and the untagged build-stage image are removed when the script
+# exits, on success, failure or a signal. The pulled base images, golang and
+# postgres, stay cached. Only SIGKILL skips that; then run
 # `podman-compose -p flac-hash-e2e-<pid> down --volumes` and
 # `podman rmi localhost/flac-hashd:e2e-<pid>` by hand.
 set -euo pipefail
@@ -44,6 +45,7 @@ cleanup() {
 		(cd "$src" && "${compose[@]}" down --volumes --timeout 5 >/dev/null 2>&1) || true
 	fi
 	podman rmi --force "$image" >/dev/null 2>&1 || true
+	podman image prune --force --filter label=org.codewithma.flac-hash.stage=build >/dev/null 2>&1 || true
 	chmod -R u+w "$work" 2>/dev/null || true
 	rm -rf "$work"
 }

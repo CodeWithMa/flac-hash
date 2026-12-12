@@ -88,7 +88,7 @@ func TestMigrateRefusesNewerDatabase(t *testing.T) {
 	if err := store.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, "INSERT INTO schema_migration (version, name) VALUES (9999, '9999_future.sql')"); err != nil {
+	if _, err := pool.Exec(ctx, "INSERT INTO schema_migration (version, name, checksum) VALUES (9999, '9999_future.sql', '')"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Migrate(ctx, pool); err == nil {

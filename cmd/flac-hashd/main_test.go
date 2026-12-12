@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"sync"
@@ -354,5 +355,34 @@ func TestConfiguration(t *testing.T) {
 		if !errors.Is(err, errUsage) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("flac-hashd %v: error %v, want a usage error mentioning %q", c.args, err, c.want)
 		}
+	}
+}
+
+func TestHealthcheckAsksTheServerOnListen(t *testing.T) {
+	t.Parallel()
+	url := pgtest.NewDatabase(t)
+	srv := startServe(t, url)
+	addr := strings.TrimPrefix(srv.base, "http://")
+	stdout, _ := mustCommand(t, "healthcheck", "-listen", addr)
+	if stdout != "ok\n" {
+		t.Errorf("healthcheck printed %q, want ok", stdout)
+	}
+	_, port, _ := net.SplitHostPort(addr)
+	mustCommand(t, "healthcheck", "-listen", ":"+port)
+
+	srv.stop()
+	<-srv.exited
+	if _, _, err := runCommand(t, "healthcheck", "-listen", addr); err == nil || errors.Is(err, errUsage) {
+		t.Errorf("healthcheck of a stopped server: %v, want a failure", err)
+	}
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer down.Close()
+	if _, _, err := runCommand(t, "healthcheck", "-listen", strings.TrimPrefix(down.URL, "http://")); err == nil || !strings.Contains(err.Error(), "503") {
+		t.Errorf("healthcheck of a server answering 503: %v, want a failure naming 503", err)
+	}
+	if _, _, err := runCommand(t, "healthcheck", "-listen", "no-port"); !errors.Is(err, errUsage) {
+		t.Errorf("healthcheck -listen no-port: %v, want a usage error", err)
 	}
 }

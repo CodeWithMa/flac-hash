@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
@@ -30,6 +31,8 @@ commands:
   submitter create -name N   add a submitter and print its API key once
   submitter disable ID       stop a submitter's key and claims from counting
   submitter purge ID         delete a disabled submitter's claims
+  healthcheck                exit 0 if the server listening on -listen on
+                             this machine answers GET /healthz with 200
 
 Every flag can also be set by an environment variable: FLAC_HASHD_ and the
 flag name in upper case with - as _, such as FLAC_HASHD_DATABASE_URL. A flag
@@ -78,6 +81,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return disableSubmitter(ctx, args, getenv, stdout, stderr)
 	case "submitter purge":
 		return purgeSubmitter(ctx, args, getenv, stdout, stderr)
+	case "healthcheck":
+		return healthcheck(ctx, args, getenv, stdout, stderr)
 	case "help", "-h", "-help", "--help":
 		_, _ = fmt.Fprint(stdout, usage)
 		return nil
@@ -86,7 +91,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	return fmt.Errorf("%w: unknown command %q", errUsage, cmd)
 }
 
-// command is one subcommand's flags, with the database URL every one takes.
+// command is one subcommand's flags, with the database URL that all but
+// healthcheck take. databaseURL is nil for a command without a database.
 type command struct {
 	*flag.FlagSet
 	databaseURL *string
@@ -132,7 +138,7 @@ func (c command) parse(args []string, getenv func(string) string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	if *c.databaseURL == "" {
+	if c.databaseURL != nil && *c.databaseURL == "" {
 		return nil, fmt.Errorf("%w: set -database-url or %s", errUsage, envName("database-url"))
 	}
 	return c.Args(), nil
@@ -245,6 +251,42 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+// healthcheck asks the server that serve -listen started on this machine
+// for GET /healthz, so a container health check needs no shell or curl.
+func healthcheck(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("flac-hashd healthcheck", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	c := command{FlagSet: fs}
+	listen := c.String("listen", ":8080", "the address serve listens on")
+	if _, err := c.parse(args, getenv); err != nil {
+		return err
+	}
+	host, port, err := net.SplitHostPort(*listen)
+	if err != nil {
+		return fmt.Errorf("%w: -listen: %w", errUsage, err)
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || (err == nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	url := "http://" + net.JoinHostPort(host, port) + "/healthz"
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s answered %s", url, resp.Status)
+	}
+	_, err = fmt.Fprintln(stdout, "ok")
+	return err
 }
 
 func migrate(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {

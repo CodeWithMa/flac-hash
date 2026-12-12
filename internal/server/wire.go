@@ -54,37 +54,50 @@ func parseOptionalMBID(s *string) (*model.MBID, *api.Error) {
 	return &id, nil
 }
 
-func parseItem(it api.LookupItem, allowBare bool) (q store.Query, full model.Identity, e *api.Error) {
+func parseQuery(it api.LookupItem) (store.Query, *api.Error) {
+	if it.SampleRate == nil && it.BitsPerSample == nil && it.Channels == nil && it.TotalSamples == nil {
+		m, e := parseItemMD5(it)
+		if e != nil {
+			return store.Query{}, e
+		}
+		return store.QueryMD5(m), nil
+	}
+	id, e := parseIdentity(it)
+	if e != nil {
+		return store.Query{}, e
+	}
+	return store.QueryIdentity(id), nil
+}
+
+func parseItemMD5(it api.LookupItem) (model.MD5, *api.Error) {
 	if it.MD5 == nil {
-		return q, full, api.Errorf(http.StatusBadRequest, api.CodeMissingField, "md5 is required").At("/md5")
+		return model.MD5{}, api.Errorf(http.StatusBadRequest, api.CodeMissingField, "md5 is required").At("/md5")
 	}
 	m, e := parseMD5(*it.MD5)
 	if e != nil {
-		return q, full, e.At("/md5")
+		return model.MD5{}, e.At("/md5")
 	}
-	fields := []*int64{it.SampleRate, it.BitsPerSample, it.Channels, it.TotalSamples}
-	set := 0
-	for _, f := range fields {
-		if f != nil {
-			set++
-		}
+	return m, nil
+}
+
+func parseIdentity(it api.LookupItem) (model.Identity, *api.Error) {
+	m, e := parseItemMD5(it)
+	if e != nil {
+		return model.Identity{}, e
 	}
-	switch {
-	case set == 0 && allowBare:
-		return store.QueryMD5(m), full, nil
-	case set < len(fields):
-		return q, full, api.Errorf(http.StatusBadRequest, api.CodeIncompleteIdentity,
+	if it.SampleRate == nil || it.BitsPerSample == nil || it.Channels == nil || it.TotalSamples == nil {
+		return model.Identity{}, api.Errorf(http.StatusBadRequest, api.CodeIncompleteIdentity,
 			"give md5, sample_rate, bits_per_sample, channels and total_samples together")
 	}
 	rate, bits, ch, total := *it.SampleRate, *it.BitsPerSample, *it.Channels, *it.TotalSamples
 	if rate < 0 || rate > model.MaxSampleRate || bits < 0 || bits > 255 || ch < 0 || ch > 255 || total < 0 {
-		return q, full, api.Errorf(http.StatusBadRequest, api.CodeInvalidIdentity, "stream parameters out of range")
+		return model.Identity{}, api.Errorf(http.StatusBadRequest, api.CodeInvalidIdentity, "stream parameters out of range")
 	}
-	full, err := model.NewIdentity(m, uint32(rate), uint8(bits), uint8(ch), uint64(total))
+	id, err := model.NewIdentity(m, uint32(rate), uint8(bits), uint8(ch), uint64(total))
 	if err != nil {
-		return q, full, api.Errorf(http.StatusBadRequest, api.CodeInvalidIdentity, "%v", err)
+		return model.Identity{}, api.Errorf(http.StatusBadRequest, api.CodeInvalidIdentity, "%v", err)
 	}
-	return store.QueryIdentity(full), full, nil
+	return id, nil
 }
 
 func parseLookup(r api.LookupRequest) ([]store.Query, *api.Error) {
@@ -96,7 +109,7 @@ func parseLookup(r api.LookupRequest) ([]store.Query, *api.Error) {
 	}
 	queries := make([]store.Query, len(r.Items))
 	for i, it := range r.Items {
-		q, _, e := parseItem(it, true)
+		q, e := parseQuery(it)
 		if e != nil {
 			e.Path = fmt.Sprintf("/items/%d%s", i, e.Path)
 			return nil, e
@@ -130,7 +143,7 @@ func parseSubmission(r api.SubmissionRequest) ([]store.Observation, *api.Error) 
 
 func parseTrack(t api.Track) (store.Observation, *api.Error) {
 	var o store.Observation
-	_, audio, e := parseItem(t.LookupItem, false)
+	audio, e := parseIdentity(t.LookupItem)
 	if e != nil {
 		return o, e
 	}

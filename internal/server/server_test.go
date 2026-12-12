@@ -513,6 +513,17 @@ func TestLookupRateLimitChargesPerItemPerClient(t *testing.T) {
 	wantStatus(t, w, http.StatusOK)
 }
 
+func TestLookupAboveTheBurstIsRefusedNotDelayed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(c *server.Config) { c.Lookup = server.Limit{Rate: 0.01, Burst: 2} })
+	w := h.do("POST", "/v1/lookup", lookupItems(3))
+	wantError(t, w, http.StatusBadRequest, "too_many_items", "")
+	if ra := w.Header().Get("Retry-After"); ra != "" {
+		t.Errorf("Retry-After %q, want none: no wait makes the request affordable", ra)
+	}
+	wantStatus(t, h.do("POST", "/v1/lookup", lookupItems(2)), http.StatusOK)
+}
+
 func TestIPv6ClientsShareALimitPer64(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(c *server.Config) { c.Lookup = server.Limit{Rate: 0.01, Burst: 1} })

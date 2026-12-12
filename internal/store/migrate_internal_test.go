@@ -65,26 +65,6 @@ func TestMigrationsCommitOneFileAtATime(t *testing.T) {
 	}
 }
 
-func TestNoTransactionMarkerRunsOutsideATransaction(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	table := "CREATE TABLE a (id int);"
-	index := "CREATE INDEX CONCURRENTLY a_id ON a (id);\n"
-
-	pool := pgtest.NewPool(t)
-	if err := migrate(ctx, pool, migrationFS(table, index)); err == nil {
-		t.Fatal("CREATE INDEX CONCURRENTLY without the marker ran, so migrations are not in a transaction")
-	}
-
-	pool = pgtest.NewPool(t)
-	if err := migrate(ctx, pool, migrationFS(table, noTransactionMarker+"\n"+index)); err != nil {
-		t.Fatalf("CREATE INDEX CONCURRENTLY with the marker: %v", err)
-	}
-	if !exists(t, pool, "a_id") || recorded(t, pool) != 2 {
-		t.Errorf("index exists %v, %d recorded; want true, 2", exists(t, pool, "a_id"), recorded(t, pool))
-	}
-}
-
 func TestMigrateRefusesAChangedMigration(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

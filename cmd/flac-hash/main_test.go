@@ -277,24 +277,31 @@ type mbRecording struct {
 	ArtistCredit []mbCredit `json:"artist-credit"`
 }
 
-func (f *fakeMB) addRelease(n int, title, artist string, seeds []uint64, merged ...uint64) {
+type fakeRelease struct {
+	n                           int
+	title, artist               string
+	seeds                       []uint64
+	seedsWithAMergedRecordingID []uint64
+}
+
+func (f *fakeMB) addRelease(r fakeRelease) {
 	type trackJSON struct {
 		ID        string      `json:"id"`
 		Title     string      `json:"title"`
 		Recording mbRecording `json:"recording"`
 	}
 	var tracks []trackJSON
-	for _, s := range seeds {
+	for _, s := range r.seeds {
 		title := fmt.Sprintf("Track %d", s)
 		rec := recordingMBID(s)
-		if slices.Contains(merged, s) {
+		if slices.Contains(r.seedsWithAMergedRecordingID, s) {
 			rec = recordingMBID(s + 1000)
 		}
-		tracks = append(tracks, trackJSON{trackMBID(s), title, mbRecording{rec, title, []mbCredit{{artist, ""}}}})
+		tracks = append(tracks, trackJSON{trackMBID(s), title, mbRecording{rec, title, []mbCredit{{r.artist, ""}}}})
 	}
-	f.set("/ws/2/release/"+releaseMBID(n), map[string]any{
-		"id": releaseMBID(n), "title": title,
-		"artist-credit": []mbCredit{{artist, ""}},
+	f.set("/ws/2/release/"+releaseMBID(r.n), map[string]any{
+		"id": releaseMBID(r.n), "title": r.title,
+		"artist-credit": []mbCredit{{r.artist, ""}},
 		"media":         []any{map[string]any{"position": 1, "tracks": tracks}},
 	})
 }

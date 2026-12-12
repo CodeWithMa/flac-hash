@@ -7,10 +7,14 @@ fi
 
 image=docker.io/library/postgres:18-alpine
 name="flac-hash-test-$$-$RANDOM"
-password=test
+password='test'
 
-args=${POSTGRES_ARGS--c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500}
-storage=(--tmpfs /var/lib/postgresql:rw,size=1g)
+if [[ -v POSTGRES_ARGS ]]; then
+	read -ra args <<<"$POSTGRES_ARGS"
+else
+	args=(-c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500)
+fi
+storage=(--tmpfs '/var/lib/postgresql:rw,size=1g')
 volume=
 if [[ "${POSTGRES_ON_DISK:-}" == 1 ]]; then
 	volume=$name
@@ -37,7 +41,7 @@ podman run --detach --name "$name" \
 	--env POSTGRES_PASSWORD="$password" \
 	--publish 127.0.0.1::5432 \
 	"${storage[@]}" \
-	"$image" $args >/dev/null
+	"$image" "${args[@]}" >/dev/null
 
 port=$(podman port "$name" 5432/tcp)
 port=${port##*:}

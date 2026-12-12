@@ -336,7 +336,7 @@ func TestRateLimitedLookupWaitsAndRetries(t *testing.T) {
 func TestNamesComeFromMusicBrainzAndAreCached(t *testing.T) {
 	w := newWorld(t, worldOptions{})
 	w.write(tagged("album/01.flac", 1, 1), tagged("album/02.flac", 2, 1))
-	w.mb.addRelease(1, "Generated Album", "Test Artist", []uint64{1, 2})
+	w.mb.addRelease(fakeRelease{n: 1, title: "Generated Album", artist: "Test Artist", seeds: []uint64{1, 2}})
 	w.mustRun(0, "submit", "album")
 
 	var got lookupJSON
@@ -375,7 +375,7 @@ func TestNamesMatchTracksAndFetchRecordingsOnlyWithoutARelease(t *testing.T) {
 		tagged("album/01.flac", 1, 1), tagged("album/02.flac", 2, 1), tagged("album/03.flac", 3, 1),
 		track{path: "single/01.flac", seed: 5, tags: []string{"MUSICBRAINZ_TRACKID=" + recordingMBID(5)}},
 	)
-	w.mb.addRelease(1, "Generated Album", "Test Artist", []uint64{1, 2}, 2)
+	w.mb.addRelease(fakeRelease{n: 1, title: "Generated Album", artist: "Test Artist", seeds: []uint64{1, 2}, seedsWithAMergedRecordingID: []uint64{2}})
 	w.mb.addRecording(5, "Solo Artist")
 	w.mustRun(0, "submit", "album", "single")
 

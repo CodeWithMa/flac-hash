@@ -2,10 +2,20 @@ package ratelimit
 
 import (
 	"container/list"
+	"errors"
+	"fmt"
 	"math"
 	"sync"
 	"time"
 )
+
+var ErrCostAboveBurst = errors.New("the cost exceeds the burst, so no wait makes it affordable")
+
+type WaitError struct {
+	Wait time.Duration
+}
+
+func (e *WaitError) Error() string { return fmt.Sprintf("rate limited; retry in %v", e.Wait) }
 
 type Limiter[K comparable] struct {
 	rate, burst float64
@@ -26,7 +36,10 @@ func New[K comparable](rate, burst float64, maxKeys int) *Limiter[K] {
 	return &Limiter[K]{rate: rate, burst: burst, maxKeys: maxKeys, buckets: make(map[K]*list.Element)}
 }
 
-func (l *Limiter[K]) Allow(key K, cost float64, now time.Time) (bool, time.Duration) {
+func (l *Limiter[K]) Allow(key K, cost float64, now time.Time) error {
+	if cost > l.burst {
+		return ErrCostAboveBurst
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	e, ok := l.buckets[key]
@@ -48,10 +61,10 @@ func (l *Limiter[K]) Allow(key K, cost float64, now time.Time) (bool, time.Durat
 	}
 	if b.tokens >= cost {
 		b.tokens -= cost
-		return true, 0
+		return nil
 	}
 	wait := (cost - b.tokens) / l.rate
-	return false, time.Duration(math.Ceil(wait * float64(time.Second)))
+	return &WaitError{time.Duration(math.Ceil(wait * float64(time.Second)))}
 }
 
 func (l *Limiter[K]) Len() int {

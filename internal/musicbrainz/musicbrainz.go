@@ -65,13 +65,12 @@ type Client struct {
 const maxAttempts = 3
 
 func (c *Client) Release(ctx context.Context, id model.MBID) (Release, error) {
-	var r Release
-	err := c.get(ctx, "release", id, "recordings+artist-credits", &r, func(body []byte) error {
+	return get(ctx, c, "release", id, "recordings+artist-credits", func(body []byte) (Release, error) {
 		var w wireRelease
 		if err := json.Unmarshal(body, &w); err != nil {
-			return err
+			return Release{}, err
 		}
-		r = Release{Title: w.Title, Artist: w.ArtistCredit.String(), Tracks: map[string]Recording{}, Recordings: map[string]Recording{}}
+		r := Release{Title: w.Title, Artist: w.ArtistCredit.String(), Tracks: map[string]Recording{}, Recordings: map[string]Recording{}}
 		for _, m := range w.Media {
 			for _, t := range m.Tracks {
 				credit := t.ArtistCredit
@@ -83,22 +82,18 @@ func (c *Client) Release(ctx context.Context, id model.MBID) (Release, error) {
 				r.Recordings[t.Recording.ID] = rec
 			}
 		}
-		return nil
+		return r, nil
 	})
-	return r, err
 }
 
 func (c *Client) Recording(ctx context.Context, id model.MBID) (Recording, error) {
-	var r Recording
-	err := c.get(ctx, "recording", id, "artist-credits", &r, func(body []byte) error {
+	return get(ctx, c, "recording", id, "artist-credits", func(body []byte) (Recording, error) {
 		var w wireRecording
 		if err := json.Unmarshal(body, &w); err != nil {
-			return err
+			return Recording{}, err
 		}
-		r = Recording{Title: w.Title, Artist: w.ArtistCredit.String()}
-		return nil
+		return Recording{Title: w.Title, Artist: w.ArtistCredit.String()}, nil
 	})
-	return r, err
 }
 
 type (
@@ -140,29 +135,32 @@ type cached struct {
 	Value    json.RawMessage `json:"value,omitempty"`
 }
 
-func (c *Client) get(ctx context.Context, entity string, id model.MBID, inc string, out any, parse func([]byte) error) error {
+func get[T any](ctx context.Context, c *Client, entity string, id model.MBID, inc string, parse func([]byte) (T, error)) (T, error) {
+	var zero T
 	path := c.cachePath(entity, id)
-	if hit, err := c.readCache(path, out); hit && err != nil {
-		return fmt.Errorf("%s %s: %w", entity, id, err)
+	var out T
+	if hit, err := c.readCache(path, &out); hit && err != nil {
+		return zero, fmt.Errorf("%s %s: %w", entity, id, err)
 	} else if hit {
-		return nil
+		return out, nil
 	}
 	u := strings.TrimSuffix(c.BaseURL, "/") + "/ws/2/" + entity + "/" + id.String() + "?inc=" + inc + "&fmt=json"
 	body, err := c.fetch(ctx, u)
 	if errors.Is(err, ErrNotFound) {
 		c.writeCache(path, cached{Fetched: time.Now(), NotFound: true})
-		return fmt.Errorf("%s %s: %w", entity, id, err)
+		return zero, fmt.Errorf("%s %s: %w", entity, id, err)
 	}
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", entity, id, err)
+		return zero, fmt.Errorf("%s %s: %w", entity, id, err)
 	}
-	if err := parse(body); err != nil {
-		return fmt.Errorf("%s %s: unexpected answer: %w", entity, id, err)
+	out, err = parse(body)
+	if err != nil {
+		return zero, fmt.Errorf("%s %s: unexpected answer: %w", entity, id, err)
 	}
 	if v, err := json.Marshal(out); err == nil {
 		c.writeCache(path, cached{Fetched: time.Now(), Value: v})
 	}
-	return nil
+	return out, nil
 }
 
 func (c *Client) fetch(ctx context.Context, u string) ([]byte, error) {

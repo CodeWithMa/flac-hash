@@ -1,4 +1,3 @@
-// Package server serves the lookup and submission HTTP API.
 package server
 
 import (
@@ -27,23 +26,16 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/store"
 )
 
-// Limit is a token bucket: Burst tokens at most, refilled at Rate per
-// second. A lookup costs one token per item. A submission costs one token
-// per track. A zero Rate means no limit.
 type Limit struct {
 	Rate  float64
 	Burst float64
 }
 
-// MaxClients bounds the buckets each limiter keeps in memory.
 const MaxClients = 100_000
 
 type Config struct {
-	Store *store.Store
-	// Ping checks the database for GET /healthz.
-	Ping func(context.Context) error
-	// RequireKey makes submissions need an API key. Without it, a request
-	// without a key is credited to Anonymous and limited by client address.
+	Store      *store.Store
+	Ping       func(context.Context) error
 	RequireKey bool
 	Anonymous  store.SubmitterID
 	Lookup     Limit
@@ -60,7 +52,6 @@ type route struct {
 	handle       func(*server, http.ResponseWriter, *http.Request) error
 }
 
-// routes is every route the server serves. The OpenAPI test reads it.
 var routes = []route{
 	{http.MethodPost, "/v1/lookup", (*server).lookup},
 	{http.MethodGet, "/v1/audio/{md5}", (*server).audio},
@@ -72,15 +63,11 @@ type server struct {
 	Config
 	lookupLimiter *ratelimit.Limiter[clientKey]
 	submitLimiter *ratelimit.Limiter[clientKey]
-	// secret keys the hash that turns client addresses and submitters into
-	// limiter keys, so the limiters hold neither.
-	secret [32]byte
+	secret        [32]byte
 }
 
-// clientKey identifies a client to a limiter without holding its address.
 type clientKey [16]byte
 
-// New returns the API handler.
 func New(cfg Config) http.Handler {
 	s := &server{Config: cfg}
 	_, _ = rand.Read(s.secret[:])
@@ -203,8 +190,6 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// authenticate returns the submitter to credit and the limiter key to
-// charge. A key, when given, is always checked.
 func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (store.SubmitterID, clientKey, error) {
 	header := r.Header.Get("Authorization")
 	if header == "" && !s.RequireKey {
@@ -243,7 +228,6 @@ func (s *server) healthz(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// charge takes cost tokens for key, or returns a 429 with Retry-After.
 func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], key clientKey, cost int) *api.Error {
 	if l == nil {
 		return nil
@@ -257,8 +241,7 @@ func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], 
 	return api.Errorf(http.StatusTooManyRequests, api.CodeRateLimited, "rate limit exceeded; retry in %d seconds", secs)
 }
 
-// ipKey is the limiter key of the request's client address. IPv6 addresses
-// are grouped by /64, the block one subscriber usually holds.
+// IPv6 addresses are grouped by /64, the block one subscriber usually holds.
 func (s *server) ipKey(r *http.Request) clientKey {
 	addr := s.clientAddr(r)
 	if addr.Is6() {
@@ -302,8 +285,6 @@ func (s *server) hashKey(kind byte, b []byte) clientKey {
 	return clientKey(h.Sum(nil))
 }
 
-// decode reads a JSON body of at most limit bytes into dst. It rejects other
-// media types, unknown fields and anything after the value.
 func decode(w http.ResponseWriter, r *http.Request, limit int64, dst any) *api.Error {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
@@ -377,7 +358,6 @@ func writeError(w http.ResponseWriter, e *api.Error) {
 	writeJSON(w, e.Status, api.ErrorResponse{Error: e})
 }
 
-// statusWriter records the status a handler wrote.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
@@ -399,8 +379,6 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// logRequests logs each request's method, route pattern, status and
-// duration. It logs no address, header, path value or body.
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -416,8 +394,6 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 	})
 }
 
-// recoverPanics turns a panic into a 500 with the API's error body. w must be
-// a *statusWriter.
 func (s *server) recoverPanics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {

@@ -11,12 +11,6 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/store"
 )
 
-// Requests arrive in the api package's JSON shapes and are parsed into model
-// and store types here. Past this file only those types are used.
-
-// Body size caps. Each allows every item to take its largest compact form
-// several times over, so whitespace and key order never push a request that
-// is within the item limit over the byte limit.
 const (
 	maxLookupItemBytes = 512
 	maxTrackBytes      = 1024
@@ -30,8 +24,6 @@ var (
 	mbidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
-// parseMD5 accepts the canonical form only: 32 lowercase hex digits, not all
-// zero.
 func parseMD5(s string) (model.MD5, *api.Error) {
 	m, err := model.ParseMD5(s)
 	if err != nil || !md5Pattern.MatchString(s) {
@@ -43,8 +35,6 @@ func parseMD5(s string) (model.MD5, *api.Error) {
 	return m, nil
 }
 
-// parseMBID accepts the canonical form only: a hyphenated lowercase UUID,
-// not the nil UUID.
 func parseMBID(s string) (model.MBID, *api.Error) {
 	id, err := model.ParseMBID(s)
 	if err != nil || !mbidPattern.MatchString(s) {
@@ -64,9 +54,6 @@ func parseOptionalMBID(s *string) (*model.MBID, *api.Error) {
 	return &id, nil
 }
 
-// parse reads a lookup item, or the identity of a track. The four stream
-// fields must all be set, or all unset when allowBare is true; full is the
-// zero Identity for a bare MD5.
 func parseItem(it api.LookupItem, allowBare bool) (q store.Query, full model.Identity, e *api.Error) {
 	if it.MD5 == nil {
 		return q, full, api.Errorf(http.StatusBadRequest, api.CodeMissingField, "md5 is required").At("/md5")

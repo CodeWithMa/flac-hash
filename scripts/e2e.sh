@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# Proves the definition of done from a fresh clone of the committed HEAD:
-#
-#  1. make check passes.
-#  2. podman-compose starts Postgres and flac-hashd, and /healthz answers ok.
-#  3. The built flac-hash submits a generated, tagged album to that server,
-#     lookup returns the submitted MBIDs, and a second identical submit
-#     leaves the submitter counts unchanged.
-#  4. The licence gate fails when an Apache-2.0 dependency is imported, and
-#     passes again when it is removed.
-#
-# Run it from the dev shell: nix develop -c ./scripts/e2e.sh
-# It needs podman, podman-compose and curl from the host, and network access
-# to pull images and Go modules. Uncommitted changes are not tested.
-#
-# The clone, the compose project with its containers and volume, the image
-# it builds and the untagged build-stage image are removed when the script
-# exits, on success, failure or a signal. The pulled base images, golang and
-# postgres, stay cached. Only SIGKILL skips that; then run
-# `podman-compose -p flac-hash-e2e-<pid> down --volumes` and
-# `podman rmi localhost/flac-hashd:e2e-<pid>` by hand.
 set -euo pipefail
 
 for tool in git go make flac metaflac podman podman-compose curl; do
@@ -123,7 +103,6 @@ done
 
 echo
 ./bin/flac-hash submit "$album"
-# The MBIDs are random, so MusicBrainz would know none of them.
 ./bin/flac-hash lookup -names=false "$album" | tee "$work/lookup1.txt"
 ./bin/flac-hash lookup -names=false -json "$album" >"$work/lookup1.json"
 grep -q "3 of 3 files match release $release" "$work/lookup1.txt" || fail "lookup does not agree on release $release"

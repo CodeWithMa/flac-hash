@@ -1,7 +1,3 @@
-# Starts Postgres and flac-hashd. Put POSTGRES_PASSWORD in a file named .env
-# next to this one first; .env.example shows the format. PUBLISH_ADDRESS
-# sets the host address and port of the API, 127.0.0.1:8080 by default.
-# FLAC_HASHD_IMAGE names the image that is built.
 name: flac-hash
 
 services:

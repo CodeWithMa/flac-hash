@@ -1,7 +1,4 @@
-# Builds the flac-hashd server image. The binary is static and the final
-# image holds only it and the CA certificates, for Postgres over TLS.
 FROM docker.io/library/golang:1.27-alpine AS build
-# Marks the untagged build-stage image, so scripts/e2e.sh can remove it.
 LABEL org.codewithma.flac-hash.stage=build
 WORKDIR /src
 COPY go.mod go.sum ./

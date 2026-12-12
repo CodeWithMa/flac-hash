@@ -1,5 +1,3 @@
-// Package flactest generates FLAC files for tests with the flac binary, and
-// builds raw metadata blocks for tests that need malformed files.
 package flactest
 
 import (
@@ -13,14 +11,11 @@ import (
 	"testing"
 )
 
-// Stream describes PCM that a test generates and encodes with the flac
-// binary. Streams that differ only in Seed carry different audio.
 type Stream struct {
 	Rate, Bits, Channels, Frames int
 	Seed                         uint64
 }
 
-// CD is 30011 frames of 44.1 kHz, 16-bit stereo.
 var CD = Stream{Rate: 44100, Bits: 16, Channels: 2, Frames: 30011}
 
 // PCM returns seeded noise as interleaved, little-endian, signed samples of
@@ -37,7 +32,6 @@ func (s Stream) PCM() []byte {
 	return out
 }
 
-// RequireBinary returns the path of the named binary, or fails the test.
 func RequireBinary(t testing.TB, name string) string {
 	t.Helper()
 	path, err := exec.LookPath(name)
@@ -47,8 +41,6 @@ func RequireBinary(t testing.TB, name string) string {
 	return path
 }
 
-// Run runs the named binary and returns its combined output, or fails the
-// test.
 func Run(t testing.TB, name string, args ...string) []byte {
 	t.Helper()
 	out, err := exec.Command(RequireBinary(t, name), args...).CombinedOutput()
@@ -58,16 +50,12 @@ func Run(t testing.TB, name string, args ...string) []byte {
 	return out
 }
 
-// Encode encodes s into a new temporary file, passing extra flags such as
-// -T tags to flac. It returns the FLAC path and the PCM bytes.
 func Encode(t testing.TB, s Stream, extra ...string) (string, []byte) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "out.flac")
 	return path, EncodeTo(t, path, s, extra...)
 }
 
-// EncodeTo encodes s into the FLAC file at path, passing extra flags to
-// flac, and returns the PCM bytes.
 func EncodeTo(t testing.TB, path string, s Stream, extra ...string) []byte {
 	t.Helper()
 	raw := filepath.Join(t.TempDir(), "in.raw")
@@ -96,7 +84,6 @@ func ReadBytes(t testing.TB, path string) []byte {
 	return b
 }
 
-// WriteTemp writes b to a new temporary file named file.flac.
 func WriteTemp(t testing.TB, b []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "file.flac")
@@ -113,7 +100,6 @@ const (
 	OffMD5              = 26
 )
 
-// ID3v2 returns an ID3v2.4 tag with a body of n zero bytes.
 func ID3v2(n int, footer bool) []byte {
 	flags := byte(0)
 	if footer {
@@ -128,7 +114,6 @@ func ID3v2(n int, footer bool) []byte {
 	return tag
 }
 
-// Block frames a metadata block body with its header.
 func Block(typ byte, last bool, body []byte) []byte {
 	if last {
 		typ |= 0x80
@@ -137,7 +122,6 @@ func Block(typ byte, last bool, body []byte) []byte {
 	return append([]byte{typ, byte(n >> 16), byte(n >> 8), byte(n)}, body...)
 }
 
-// VorbisComment builds a VORBIS_COMMENT body from raw comment strings.
 func VorbisComment(comments ...string) []byte {
 	var b bytes.Buffer
 	le := func(n int) { _ = binary.Write(&b, binary.LittleEndian, uint32(n)) }

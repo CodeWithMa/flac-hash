@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Runs a command with FLAC_HASH_TEST_DATABASE_URL pointing at a throwaway
-# Postgres in a podman container, and removes the container afterwards.
-# If FLAC_HASH_TEST_DATABASE_URL is already set, runs the command against it.
-#
-# By default the data directory is on tmpfs and durability is off, which suits
-# tests. POSTGRES_ARGS replaces the server options. POSTGRES_ON_DISK=1 keeps the
-# data directory on a named podman volume instead of tmpfs. The container and
-# the volume are removed when the script exits, on success, failure or a
-# signal.
 set -euo pipefail
 
 if [[ -n "${FLAC_HASH_TEST_DATABASE_URL:-}" ]]; then
@@ -26,10 +17,6 @@ if [[ "${POSTGRES_ON_DISK:-}" == 1 ]]; then
 	storage=(--volume "$volume:/var/lib/postgresql")
 fi
 
-# Remove the container and its volume however the script ends. INT, TERM and
-# HUP exit through the EXIT trap. Only SIGKILL skips it; then remove them by
-# hand with `podman rm -f flac-hash-test-...` and `podman volume rm
-# flac-hash-test-...`.
 child=
 cleanup() {
 	if [[ -n "$child" ]]; then
@@ -46,7 +33,6 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
-# shellcheck disable=SC2086
 podman run --detach --name "$name" \
 	--env POSTGRES_PASSWORD="$password" \
 	--publish 127.0.0.1::5432 \

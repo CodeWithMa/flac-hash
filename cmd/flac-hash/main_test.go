@@ -27,16 +27,13 @@ import (
 	"github.com/CodeWithMa/flac-hash/internal/store"
 )
 
-// world is one test's library, server and MusicBrainz. The library lives in
-// a temporary directory that is the working directory, so paths in output
-// are relative to it.
 type world struct {
 	t    *testing.T
 	key  string
 	env  map[string]string
 	mb   *fakeMB
 	mu   sync.Mutex
-	sent [][]byte // bodies of POST /v1/submissions, in order
+	sent [][]byte
 }
 
 type worldOptions struct {
@@ -87,10 +84,6 @@ func (w *world) submissions() [][]byte {
 	return append([][]byte(nil), w.sent...)
 }
 
-// run runs one flac-hash command with the world's environment and returns
-// its output and exit status, as main would print and exit with. It fails
-// the test if the command changed any file under the working directory or
-// printed the API key.
 func (w *world) run(args ...string) (stdout, stderr string, code int) {
 	w.t.Helper()
 	before := snapshot(w.t)
@@ -110,7 +103,6 @@ func (w *world) run(args ...string) (stdout, stderr string, code int) {
 	return out.String(), errOut.String(), exitCode(err)
 }
 
-// mustRun runs a command that must exit with want.
 func (w *world) mustRun(want int, args ...string) (stdout, stderr string) {
 	w.t.Helper()
 	stdout, stderr, code := w.run(args...)
@@ -120,7 +112,6 @@ func (w *world) mustRun(want int, args ...string) (stdout, stderr string) {
 	return stdout, stderr
 }
 
-// runJSON runs a command with -json and decodes its output into v.
 func (w *world) runJSON(want int, v any, args ...string) string {
 	w.t.Helper()
 	args = append(args[:1:1], append([]string{"-json"}, args[1:]...)...)
@@ -133,8 +124,6 @@ func (w *world) runJSON(want int, v any, args ...string) string {
 	return stderr
 }
 
-// fileState is what a command must leave alone: bytes, size, mode and
-// modification time.
 type fileState struct {
 	sum   [32]byte
 	size  int64
@@ -178,13 +167,10 @@ func mapsEqual(a, b map[string]fileState) bool {
 	return true
 }
 
-// MBIDs for generated tracks and releases.
 func recordingMBID(seed uint64) string { return fmt.Sprintf("%08x-0000-4000-8000-000000000001", seed) }
 func trackMBID(seed uint64) string     { return fmt.Sprintf("%08x-0000-4000-8000-000000000002", seed) }
 func releaseMBID(n int) string         { return fmt.Sprintf("%08x-0000-4000-8000-000000000003", n) }
 
-// track is a FLAC file to generate: its audio comes from seed, and its tags
-// are set with metaflac after encoding.
 type track struct {
 	path  string
 	seed  uint64
@@ -192,8 +178,6 @@ type track struct {
 	noMD5 bool
 }
 
-// tagged is a track with the recording, release and track MBIDs Picard
-// would write.
 func tagged(path string, seed uint64, release int) track {
 	return track{path: path, seed: seed, tags: []string{
 		"MUSICBRAINZ_TRACKID=" + recordingMBID(seed),
@@ -238,8 +222,6 @@ func writeFile(t *testing.T, path string, b []byte) {
 	}
 }
 
-// corruptAudio flips bytes in the middle of a file's audio frames, leaving
-// its metadata intact.
 func corruptAudio(t *testing.T, path string) {
 	t.Helper()
 	b := flactest.ReadBytes(t, path)
@@ -249,9 +231,6 @@ func corruptAudio(t *testing.T, path string) {
 	writeFile(t, path, b)
 }
 
-// fakeMB is a MusicBrainz web service serving bodies by request path. It
-// answers 404 for anything else, or status for everything when status is
-// set.
 type fakeMB struct {
 	srv      *httptest.Server
 	mu       sync.Mutex
@@ -298,10 +277,6 @@ type mbRecording struct {
 	ArtistCredit []mbCredit `json:"artist-credit"`
 }
 
-// addRelease serves a release titled title by artist, whose tracks are the
-// tracks and recordings of seeds, each titled "Track <seed>". A seed in
-// merged lists its track with another recording MBID, as after MusicBrainz
-// merged the tagged recording into another.
 func (f *fakeMB) addRelease(n int, title, artist string, seeds []uint64, merged ...uint64) {
 	type trackJSON struct {
 		ID        string      `json:"id"`
@@ -324,7 +299,6 @@ func (f *fakeMB) addRelease(n int, title, artist string, seeds []uint64, merged 
 	})
 }
 
-// addRecording serves the recording of seed, titled "Recording <seed>".
 func (f *fakeMB) addRecording(seed uint64, artist string) {
 	f.set("/ws/2/recording/"+recordingMBID(seed), mbRecording{recordingMBID(seed), fmt.Sprintf("Recording %d", seed), []mbCredit{{artist, ""}}})
 }
@@ -346,8 +320,6 @@ func (f *fakeMB) paths() []string {
 	return out
 }
 
-// The JSON output as documented, decoded with unknown fields rejected so a
-// test fails when the shape changes.
 type (
 	identityJSON struct {
 		MD5           string `json:"md5"`
@@ -445,7 +417,6 @@ type (
 	}
 )
 
-// results maps each file of a lookup to its result.
 func (l lookupJSON) results() map[string]string {
 	out := map[string]string{}
 	for _, d := range l.Directories {
@@ -456,7 +427,6 @@ func (l lookupJSON) results() map[string]string {
 	return out
 }
 
-// outcomes maps each file of a submission to its submit outcome.
 func (s submitJSON) outcomes() map[string]string {
 	out := map[string]string{}
 	for _, d := range s.Directories {

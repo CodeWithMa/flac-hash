@@ -56,7 +56,6 @@ func TestOpenAPIDescribesEveryRoute(t *testing.T) {
 	}
 }
 
-// thousands writes n with commas between groups of three digits.
 func thousands(n int) string {
 	s := strconv.Itoa(n)
 	for i := len(s) - 3; i > 0; i -= 3 {
@@ -67,14 +66,11 @@ func thousands(n int) string {
 
 type example struct {
 	name   string
-	input  any // request body, or path parameter value
+	input  any
 	status int
 	output any
 }
 
-// operationExamples pairs each request example with the one response
-// example of the same name. Response examples without a request are allowed
-// only for statuses a request body alone cannot cause.
 func operationExamples(t *testing.T, op map[string]any) []example {
 	t.Helper()
 	inputs := map[string]any{}
@@ -141,8 +137,6 @@ func dig(m map[string]any, keys ...string) map[string]any {
 
 var dateValue = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
-// normalizeDates replaces first and last seen dates, which depend on the day
-// the test runs, with a placeholder.
 func normalizeDates(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
@@ -161,9 +155,6 @@ func normalizeDates(v any) any {
 	return v
 }
 
-// TestOpenAPIExamplesAreWhatTheServerSays sends every documented example
-// request to the real handler, submissions first, and expects the
-// documented response.
 func TestOpenAPIExamplesAreWhatTheServerSays(t *testing.T) {
 	t.Parallel()
 	doc := loadOpenAPI(t)
@@ -206,10 +197,6 @@ func TestOpenAPIExamplesAreWhatTheServerSays(t *testing.T) {
 	}
 }
 
-// parseYAML reads the subset of YAML that api/openapi.yaml keeps to: block
-// mappings and sequences indented with spaces, plain and quoted scalars,
-// literal block scalars, and JSON flow values on one line. It returns an
-// error for anything else rather than guess.
 func parseYAML(src string) (any, error) {
 	var lines []yamlLine
 	for i, raw := range strings.Split(src, "\n") {
@@ -249,7 +236,6 @@ func (p *yamlParser) skipBlank() {
 	}
 }
 
-// block parses the mapping or sequence whose entries start at indent.
 func (p *yamlParser) block(indent int) (any, error) {
 	if p.i >= len(p.lines) || p.lines[p.i].indent != indent {
 		return nil, fmt.Errorf("line %d: expected a block at indent %d", p.lines[min(p.i, len(p.lines)-1)].n, indent)
@@ -326,7 +312,6 @@ func (p *yamlParser) mapping(indent int) (any, error) {
 	return out, nil
 }
 
-// splitKey splits "key: value" or "key:" with a plain or single-quoted key.
 func splitKey(s string) (key, rest string, ok bool) {
 	if strings.HasPrefix(s, "'") {
 		end := strings.Index(s[1:], "'")

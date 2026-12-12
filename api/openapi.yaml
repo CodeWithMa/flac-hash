@@ -1,8 +1,3 @@
-# The flac-hash HTTP API. internal/server/openapi_test.go checks that the
-# routes here are the routes the server registers, and runs every example
-# request against the real handler. Keep to the YAML that test reads: block
-# mappings and sequences, plain or quoted scalars, block scalars, and JSON
-# written on one line for lists and example values.
 openapi: 3.1.0
 info:
   title: flac-hash

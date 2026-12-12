@@ -248,7 +248,6 @@ func TestGroupsAreDirectoriesInPathOrder(t *testing.T) {
 	if !slices.EqualFunc(groups, want, slices.Equal) {
 		t.Errorf("groups %v, want %v", groups, want)
 	}
-	// The bodies the server received carry the tracks in the same order.
 	var recordings [][]string
 	for _, body := range w.submissions() {
 		var req struct {
@@ -275,8 +274,6 @@ func TestDirectoriesOverAThousandTracksAreSplit(t *testing.T) {
 	w := newWorld(t, worldOptions{})
 	w.write(tagged("big/0000.flac", 1, 1))
 	b := flactest.ReadBytes(t, "big/0000.flac")
-	// Each copy gets its own STREAMINFO MD5, and so its own identity, which
-	// only -no-verify lets through.
 	for i := 1; i <= 1000; i++ {
 		c := slices.Clone(b)
 		c[flactest.OffMD5] ^= byte(i)
@@ -378,7 +375,6 @@ func TestNamesMatchTracksAndFetchRecordingsOnlyWithoutARelease(t *testing.T) {
 		tagged("album/01.flac", 1, 1), tagged("album/02.flac", 2, 1), tagged("album/03.flac", 3, 1),
 		track{path: "single/01.flac", seed: 5, tags: []string{"MUSICBRAINZ_TRACKID=" + recordingMBID(5)}},
 	)
-	// Track 2's recording was merged away; track 3 is not on the release.
 	w.mb.addRelease(1, "Generated Album", "Test Artist", []uint64{1, 2}, 2)
 	w.mb.addRecording(5, "Solo Artist")
 	w.mustRun(0, "submit", "album", "single")

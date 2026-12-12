@@ -189,7 +189,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) error {
 	}
 	res, err := s.Store.Submit(r.Context(), submitter, group)
 	if errors.Is(err, store.ErrUnauthorized) {
-		return errorf(http.StatusUnauthorized, codeInvalidAPIKey, "unknown or disabled API key")
+		return unauthorized(w, codeInvalidAPIKey, "unknown or disabled API key")
 	}
 	if err != nil {
 		return err
@@ -209,22 +209,26 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (store.Sub
 	if header == "" && !s.RequireKey {
 		return s.Anonymous, s.ipKey(r), nil
 	}
-	w.Header().Set("WWW-Authenticate", "Bearer")
 	if header == "" {
-		return 0, clientKey{}, errorf(http.StatusUnauthorized, codeMissingAPIKey, "submissions need an API key in an Authorization: Bearer header")
+		return 0, clientKey{}, unauthorized(w, codeMissingAPIKey, "submissions need an API key in an Authorization: Bearer header")
 	}
 	scheme, key, ok := strings.Cut(header, " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || key == "" {
-		return 0, clientKey{}, errorf(http.StatusUnauthorized, codeInvalidAPIKey, "the Authorization header must be Bearer followed by an API key")
+		return 0, clientKey{}, unauthorized(w, codeInvalidAPIKey, "the Authorization header must be Bearer followed by an API key")
 	}
 	id, err := s.Store.Authenticate(r.Context(), key)
 	if errors.Is(err, store.ErrUnauthorized) {
-		return 0, clientKey{}, errorf(http.StatusUnauthorized, codeInvalidAPIKey, "unknown or disabled API key")
+		return 0, clientKey{}, unauthorized(w, codeInvalidAPIKey, "unknown or disabled API key")
 	}
 	if err != nil {
 		return 0, clientKey{}, err
 	}
 	return id, s.hashKey('s', binary.BigEndian.AppendUint64(nil, uint64(id))), nil
+}
+
+func unauthorized(w http.ResponseWriter, code, message string) *apiError {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	return errorf(http.StatusUnauthorized, code, "%s", message)
 }
 
 func (s *server) healthz(w http.ResponseWriter, r *http.Request) error {

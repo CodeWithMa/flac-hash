@@ -59,11 +59,15 @@ func newScannedFile(f scan.File) scannedFile {
 
 func byDir(files []scan.File) [][]scan.File {
 	var dirs [][]scan.File
-	for i, f := range files {
-		if i == 0 || f.Dir() != files[i-1].Dir() {
+	index := map[string]int{}
+	for _, f := range files {
+		i, ok := index[f.Dir()]
+		if !ok {
+			i = len(dirs)
+			index[f.Dir()] = i
 			dirs = append(dirs, nil)
 		}
-		dirs[len(dirs)-1] = append(dirs[len(dirs)-1], f)
+		dirs[i] = append(dirs[i], f)
 	}
 	return dirs
 }

@@ -49,11 +49,12 @@ type Observation struct {
 type Query struct {
 	md5      model.MD5
 	identity model.Identity
+	full     bool
 }
 
 func QueryMD5(m model.MD5) Query { return Query{md5: m} }
 
-func QueryIdentity(id model.Identity) Query { return Query{md5: id.MD5(), identity: id} }
+func QueryIdentity(id model.Identity) Query { return Query{md5: id.MD5(), identity: id, full: true} }
 
 type Result struct {
 	Matches   []Match
@@ -111,9 +112,9 @@ func (s *Store) CreateSubmitter(ctx context.Context, name string) (SubmitterID, 
 func (s *Store) AnonymousSubmitter(ctx context.Context) (SubmitterID, error) {
 	var id SubmitterID
 	err := s.pool.QueryRow(ctx, `
-INSERT INTO submitter (name, key_hash) VALUES ('anonymous', $1)
-ON CONFLICT (key_hash) DO UPDATE SET name = submitter.name
-RETURNING id`, make([]byte, sha256.Size)).Scan(&id)
+INSERT INTO submitter (name, anonymous) VALUES ('anonymous', true)
+ON CONFLICT (anonymous) WHERE anonymous DO UPDATE SET name = submitter.name
+RETURNING id`).Scan(&id)
 	return id, err
 }
 
@@ -395,9 +396,11 @@ func identityArrays(ids []model.Identity) (md5s [][]byte, rates []int32, bits, c
 	return
 }
 
+const contentHashEncodingVersion byte = 1
+
 func contentHash(group []Observation) [32]byte {
 	buf := make([]byte, 0, 1+len(group)*(16+4+1+1+8+16+17+17))
-	buf = append(buf, 1)
+	buf = append(buf, contentHashEncodingVersion)
 	for _, o := range group {
 		m := o.Audio.MD5()
 		buf = append(buf, m[:]...)
@@ -505,7 +508,8 @@ func (s *Store) Lookup(ctx context.Context, queries []Query) ([]Result, error) {
 	samples := make([]pgtype.Int8, n)
 	for i, q := range unique {
 		md5s[i] = q.md5[:]
-		if id := q.identity; id != (model.Identity{}) {
+		if q.full {
+			id := q.identity
 			rates[i] = pgtype.Int4{Int32: int32(id.SampleRate()), Valid: true}
 			bits[i] = pgtype.Int2{Int16: int16(id.BitsPerSample()), Valid: true}
 			channels[i] = pgtype.Int2{Int16: int16(id.Channels()), Valid: true}
@@ -520,7 +524,7 @@ func (s *Store) Lookup(ctx context.Context, queries []Query) ([]Result, error) {
 			return err
 		}
 		rows, _ := tx.Query(ctx, lookupSQL, md5s, rates, bits, channels, samples,
-			MaxAudioPerQuery+1, MaxAssociationsPerAudio+1)
+			onePastCap(MaxAudioPerQuery), onePastCap(MaxAssociationsPerAudio))
 		return collectLookup(rows, results)
 	})
 	var pgErr *pgconn.PgError
@@ -537,6 +541,8 @@ func (s *Store) Lookup(ctx context.Context, queries []Query) ([]Result, error) {
 	}
 	return out, nil
 }
+
+func onePastCap(limit int) int { return limit + 1 }
 
 func collectLookup(rows pgx.Rows, results []Result) error {
 	var (
@@ -557,14 +563,14 @@ func collectLookup(rows pgx.Rows, results []Result) error {
 			}
 			r := &results[idx-1]
 			if len(r.Matches) == 0 || r.Matches[len(r.Matches)-1].Audio != audio {
-				if len(r.Matches) == MaxAudioPerQuery {
+				if rowPastCap := len(r.Matches) == MaxAudioPerQuery; rowPastCap {
 					r.Truncated = true
 					return nil
 				}
 				r.Matches = append(r.Matches, Match{Audio: audio})
 			}
 			m := &r.Matches[len(r.Matches)-1]
-			if len(m.Associations) == MaxAssociationsPerAudio {
+			if rowPastCap := len(m.Associations) == MaxAssociationsPerAudio; rowPastCap {
 				m.Truncated = true
 				return nil
 			}

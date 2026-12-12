@@ -91,13 +91,22 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 
 type command struct {
 	*flag.FlagSet
-	databaseURL *string
 }
 
 func newCommand(name string, stderr io.Writer) command {
 	fs := flag.NewFlagSet("flac-hashd "+name, flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	return command{fs, fs.String("database-url", "", "Postgres connection URL")}
+	return command{fs}
+}
+
+type dbCommand struct {
+	command
+	databaseURL *string
+}
+
+func newDBCommand(name string, stderr io.Writer) dbCommand {
+	c := newCommand(name, stderr)
+	return dbCommand{c, c.String("database-url", "", "Postgres connection URL")}
 }
 
 func envName(flagName string) string {
@@ -132,13 +141,21 @@ func (c command) parse(args []string, getenv func(string) string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	if c.databaseURL != nil && *c.databaseURL == "" {
-		return nil, fmt.Errorf("%w: set -database-url or %s", errUsage, envName("database-url"))
-	}
 	return c.Args(), nil
 }
 
-func (c command) connect(ctx context.Context) (*pgxpool.Pool, error) {
+func (c dbCommand) parse(args []string, getenv func(string) string) ([]string, error) {
+	rest, err := c.command.parse(args, getenv)
+	if err != nil {
+		return nil, err
+	}
+	if *c.databaseURL == "" {
+		return nil, fmt.Errorf("%w: set -database-url or %s", errUsage, envName("database-url"))
+	}
+	return rest, nil
+}
+
+func (c dbCommand) connect(ctx context.Context) (*pgxpool.Pool, error) {
 	pool, err := pgxpool.New(ctx, *c.databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
@@ -158,7 +175,7 @@ const (
 )
 
 func serve(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
-	c := newCommand("serve", stderr)
+	c := newDBCommand("serve", stderr)
 	listen := c.String("listen", ":8080", "address to listen on")
 	requireKey := c.Bool("require-key", true, "require an API key to submit; when false, submissions without one are credited to a built-in anonymous submitter")
 	runMigrations := c.Bool("migrate", true, "apply pending migrations at startup")
@@ -246,9 +263,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 }
 
 func healthcheck(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("flac-hashd healthcheck", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	c := command{FlagSet: fs}
+	c := newCommand("healthcheck", stderr)
 	listen := c.String("listen", ":8080", "the address serve listens on")
 	if _, err := c.parse(args, getenv); err != nil {
 		return err
@@ -280,7 +295,7 @@ func healthcheck(ctx context.Context, args []string, getenv func(string) string,
 }
 
 func migrate(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	c := newCommand("migrate", stderr)
+	c := newDBCommand("migrate", stderr)
 	if _, err := c.parse(args, getenv); err != nil {
 		return err
 	}
@@ -297,7 +312,7 @@ func migrate(ctx context.Context, args []string, getenv func(string) string, std
 }
 
 func createSubmitter(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	c := newCommand("submitter create", stderr)
+	c := newDBCommand("submitter create", stderr)
 	name := c.String("name", "", "the submitter's name, for operators only")
 	if _, err := c.parse(args, getenv); err != nil {
 		return err
@@ -322,7 +337,7 @@ func createSubmitter(ctx context.Context, args []string, getenv func(string) str
 }
 
 func submitterCommand(ctx context.Context, name string, args []string, getenv func(string) string, stderr io.Writer) (*store.Store, store.SubmitterID, func(), error) {
-	c := newCommand("submitter "+name, stderr)
+	c := newDBCommand("submitter "+name, stderr)
 	rest, err := c.parse(args, getenv)
 	if err != nil {
 		return nil, 0, nil, err

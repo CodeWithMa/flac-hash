@@ -109,22 +109,15 @@ func submitCommand(ctx context.Context, args []string, getenv func(string) strin
 	if *dry {
 		send = wouldSend
 	}
-	plan := make([]submitFile, len(files))
-	var toVerify []int
-	for i, f := range files {
-		plan[i] = submitFile{scannedFile: newScannedFile(f)}
-		switch {
-		case f.Status != scan.Usable:
-			plan[i].Submit = notUsable
-		case f.Info.Recording == nil:
-			plan[i].Submit = noRecordingMBID
-		default:
-			plan[i].Submit = send
-			toVerify = append(toVerify, i)
+	var toVerify []string
+	for _, f := range files {
+		if f.Status == scan.Usable && f.Info.Recording != nil {
+			toVerify = append(toVerify, f.Path)
 		}
 	}
+	var failed map[string]string
 	if !*noVerify && len(toVerify) > 0 {
-		if err := verify(ctx, files, plan, toVerify, *c.jobs, stderr); err != nil {
+		if failed, err = verify(ctx, toVerify, *c.jobs, stderr); err != nil {
 			return err
 		}
 	}
@@ -135,23 +128,30 @@ func submitCommand(ctx context.Context, args []string, getenv func(string) strin
 		tracks     []api.Track
 	}
 	var requests []pending
-	rest := plan
 	for _, dir := range byDir(files) {
-		d := submitDir{Path: dir[0].Dir(), Files: rest[:len(dir)], Groups: []submitGroup{}}
-		rest = rest[len(dir):]
+		d := submitDir{Path: dir[0].Dir(), Groups: []submitGroup{}}
 		var tracks []api.Track
 		var paths []string
-		for i, f := range dir {
-			switch out := d.Files[i].Submit; out {
-			case send:
+		for _, f := range dir {
+			sf := submitFile{scannedFile: newScannedFile(f)}
+			verifyError, verifyFailedHere := failed[f.Path]
+			switch {
+			case f.Status != scan.Usable:
+				sf.Submit = notUsable
+				r.Summary.Skipped[string(f.Status)]++
+			case f.Info.Recording == nil:
+				sf.Submit = noRecordingMBID
+				r.Summary.Skipped[string(noRecordingMBID)]++
+			case verifyFailedHere:
+				sf.Submit, sf.SubmitError = verifyFailed, &verifyError
+				r.Summary.Skipped[string(verifyFailed)]++
+			default:
+				sf.Submit = send
 				tracks = append(tracks, api.TrackOf(f.Info.Identity, *f.Info.Recording, f.Info.Release, f.Info.Track))
 				paths = append(paths, f.Path)
 				r.Summary.Sent++
-			case notUsable:
-				r.Summary.Skipped[string(f.Status)]++
-			default:
-				r.Summary.Skipped[string(out)]++
 			}
+			d.Files = append(d.Files, sf)
 		}
 		for start := 0; start < len(tracks); start += api.MaxItems {
 			end := min(start+api.MaxItems, len(tracks))
@@ -204,12 +204,13 @@ func submitCommand(ctx context.Context, args []string, getenv func(string) strin
 	return skipped(r.Summary.Skipped.total(), len(files))
 }
 
-func verify(ctx context.Context, files []scan.File, plan []submitFile, idx []int, jobs int, stderr io.Writer) error {
+func verify(ctx context.Context, paths []string, jobs int, stderr io.Writer) (failed map[string]string, err error) {
 	if _, err := exec.LookPath("flac"); err != nil {
-		return errNoFlac
+		return nil, errNoFlac
 	}
-	p := newProgress(stderr, "verified", len(idx))
-	ch := make(chan int)
+	p := newProgress(stderr, "verified", len(paths))
+	ch := make(chan string)
+	failed = map[string]string{}
 	var (
 		wg      sync.WaitGroup
 		mu      sync.Mutex
@@ -217,8 +218,8 @@ func verify(ctx context.Context, files []scan.File, plan []submitFile, idx []int
 	)
 	for range jobs {
 		wg.Go(func() {
-			for i := range ch {
-				err := flacmeta.Verify(ctx, files[i].Path)
+			for path := range ch {
+				err := flacmeta.Verify(ctx, path)
 				switch {
 				case err == nil, ctx.Err() != nil:
 				case errors.Is(err, flacmeta.ErrFlacNotFound):
@@ -226,28 +227,29 @@ func verify(ctx context.Context, files []scan.File, plan []submitFile, idx []int
 					missing = true
 					mu.Unlock()
 				default:
-					msg := firstLine(err.Error())
-					plan[i].Submit, plan[i].SubmitError = verifyFailed, &msg
+					mu.Lock()
+					failed[path] = firstLine(err.Error())
+					mu.Unlock()
 				}
 				p.add(1)
 			}
 		})
 	}
-	for _, i := range idx {
+	for _, path := range paths {
 		select {
-		case ch <- i:
+		case ch <- path:
 		case <-ctx.Done():
 		}
 	}
 	close(ch)
 	wg.Wait()
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if missing {
-		return errNoFlac
+		return nil, errNoFlac
 	}
-	return nil
+	return failed, nil
 }
 
 func haveNo(n int) string {

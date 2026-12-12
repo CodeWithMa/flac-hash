@@ -1,10 +1,14 @@
 CREATE TABLE submitter (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
 	name text NOT NULL,
-	key_hash bytea NOT NULL UNIQUE CHECK (octet_length(key_hash) = 32),
+	key_hash bytea UNIQUE CHECK (octet_length(key_hash) = 32),
+	anonymous boolean NOT NULL DEFAULT false,
 	created_at timestamptz NOT NULL DEFAULT now(),
-	disabled_at timestamptz
+	disabled_at timestamptz,
+	CHECK ((key_hash IS NULL) = anonymous)
 );
+
+CREATE UNIQUE INDEX submitter_anonymous ON submitter (anonymous) WHERE anonymous;
 
 CREATE INDEX submitter_disabled ON submitter (id) WHERE disabled_at IS NOT NULL;
 

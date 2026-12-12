@@ -25,18 +25,15 @@ const (
 	// so DDL queued behind a long query fails instead of stalling every
 	// query queued behind the DDL.
 	migrateLockTimeout = "5s"
-
-	noTransactionMarker = "-- migrate:no-transaction"
 )
 
 var ErrMigrationChanged = errors.New("applied migration has changed")
 
 type migration struct {
-	version       int
-	name          string
-	sql           string
-	checksum      [32]byte
-	noTransaction bool
+	version  int
+	name     string
+	sql      string
+	checksum [32]byte
 }
 
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
@@ -105,13 +102,6 @@ func migrate(ctx context.Context, pool *pgxpool.Pool, files fs.FS) error {
 
 func apply(ctx context.Context, conn *pgx.Conn, m migration) error {
 	const record = "INSERT INTO schema_migration (version, name, checksum) VALUES ($1, $2, $3)"
-	if m.noTransaction {
-		if _, err := conn.Exec(ctx, m.sql); err != nil {
-			return err
-		}
-		_, err := conn.Exec(ctx, record, m.version, m.name, m.checksum[:])
-		return err
-	}
 	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, m.sql); err != nil {
 			return err
@@ -137,13 +127,11 @@ func loadMigrations(files fs.FS) ([]migration, error) {
 		if err != nil {
 			return nil, err
 		}
-		firstLine, _, _ := strings.Cut(string(sql), "\n")
 		migrations = append(migrations, migration{
-			version:       version,
-			name:          e.Name(),
-			sql:           string(sql),
-			checksum:      sha256.Sum256(sql),
-			noTransaction: strings.TrimSpace(firstLine) == noTransactionMarker,
+			version:  version,
+			name:     e.Name(),
+			sql:      string(sql),
+			checksum: sha256.Sum256(sql),
 		})
 	}
 	return migrations, nil

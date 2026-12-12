@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/CodeWithMa/flac-hash/internal/server"
+	"github.com/goccy/go-yaml"
 )
 
 func loadOpenAPI(t *testing.T) map[string]any {
@@ -22,11 +23,15 @@ func loadOpenAPI(t *testing.T) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := parseYAML(string(src))
+	b, err := yaml.YAMLToJSON(src)
 	if err != nil {
 		t.Fatalf("api/openapi.yaml: %v", err)
 	}
-	return doc.(map[string]any)
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatalf("api/openapi.yaml: %v", err)
+	}
+	return doc
 }
 
 func TestOpenAPIDescribesEveryRoute(t *testing.T) {
@@ -195,168 +200,4 @@ func TestOpenAPIExamplesAreWhatTheServerSays(t *testing.T) {
 			})
 		}
 	}
-}
-
-func parseYAML(src string) (any, error) {
-	var lines []yamlLine
-	for i, raw := range strings.Split(src, "\n") {
-		trimmed := strings.TrimLeft(raw, " ")
-		if strings.Contains(raw, "\t") {
-			return nil, fmt.Errorf("line %d: tab", i+1)
-		}
-		lines = append(lines, yamlLine{i + 1, len(raw) - len(trimmed), strings.TrimRight(trimmed, " ")})
-	}
-	p := &yamlParser{lines: lines}
-	p.skipBlank()
-	v, err := p.block(0)
-	if err != nil {
-		return nil, err
-	}
-	p.skipBlank()
-	if p.i < len(p.lines) {
-		return nil, fmt.Errorf("line %d: unexpected indentation", p.lines[p.i].n)
-	}
-	return v, nil
-}
-
-type yamlLine struct {
-	n      int
-	indent int
-	text   string
-}
-
-type yamlParser struct {
-	lines []yamlLine
-	i     int
-}
-
-func (p *yamlParser) skipBlank() {
-	for p.i < len(p.lines) && (p.lines[p.i].text == "" || strings.HasPrefix(p.lines[p.i].text, "#")) {
-		p.i++
-	}
-}
-
-func (p *yamlParser) block(indent int) (any, error) {
-	if p.i >= len(p.lines) || p.lines[p.i].indent != indent {
-		return nil, fmt.Errorf("line %d: expected a block at indent %d", p.lines[min(p.i, len(p.lines)-1)].n, indent)
-	}
-	if strings.HasPrefix(p.lines[p.i].text+" ", "- ") {
-		return p.sequence(indent)
-	}
-	return p.mapping(indent)
-}
-
-func (p *yamlParser) sequence(indent int) (any, error) {
-	out := []any{}
-	for p.skipBlank(); p.i < len(p.lines) && p.lines[p.i].indent == indent && strings.HasPrefix(p.lines[p.i].text, "- "); p.skipBlank() {
-		l := &p.lines[p.i]
-		rest := l.text[2:]
-		if _, _, isKey := splitKey(rest); isKey {
-			// "- key: value" starts a mapping indented past the dash.
-			l.indent, l.text = indent+2, rest
-			v, err := p.mapping(indent + 2)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, v)
-			continue
-		}
-		v, err := scalar(rest, l.n)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-		p.i++
-	}
-	return out, nil
-}
-
-func (p *yamlParser) mapping(indent int) (any, error) {
-	out := map[string]any{}
-	for p.skipBlank(); p.i < len(p.lines) && p.lines[p.i].indent == indent; p.skipBlank() {
-		l := p.lines[p.i]
-		key, rest, ok := splitKey(l.text)
-		if !ok {
-			return nil, fmt.Errorf("line %d: expected key: value", l.n)
-		}
-		if _, dup := out[key]; dup {
-			return nil, fmt.Errorf("line %d: duplicate key %q", l.n, key)
-		}
-		p.i++
-		switch rest {
-		case "":
-			p.skipBlank()
-			if p.i >= len(p.lines) || p.lines[p.i].indent <= indent {
-				return nil, fmt.Errorf("line %d: %q has no value", l.n, key)
-			}
-			v, err := p.block(p.lines[p.i].indent)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = v
-		case "|":
-			var text []string
-			for p.i < len(p.lines) && (p.lines[p.i].text == "" || p.lines[p.i].indent > indent) {
-				text = append(text, p.lines[p.i].text)
-				p.i++
-			}
-			out[key] = strings.TrimRight(strings.Join(text, "\n"), "\n") + "\n"
-		default:
-			v, err := scalar(rest, l.n)
-			if err != nil {
-				return nil, err
-			}
-			out[key] = v
-		}
-	}
-	return out, nil
-}
-
-func splitKey(s string) (key, rest string, ok bool) {
-	if strings.HasPrefix(s, "'") {
-		end := strings.Index(s[1:], "'")
-		if end < 0 || !strings.HasPrefix(s[end+2:], ":") {
-			return "", "", false
-		}
-		return s[1 : end+1], strings.TrimSpace(s[end+3:]), true
-	}
-	if strings.HasPrefix(s, "{") || strings.HasPrefix(s, "[") || strings.HasPrefix(s, `"`) {
-		return "", "", false
-	}
-	if k, r, found := strings.Cut(s, ": "); found {
-		return k, strings.TrimSpace(r), true
-	}
-	if k, found := strings.CutSuffix(s, ":"); found {
-		return k, "", true
-	}
-	return "", "", false
-}
-
-var yamlNumber = regexp.MustCompile(`^-?[0-9]+(\.[0-9]+)?$`)
-
-func scalar(s string, line int) (any, error) {
-	switch {
-	case strings.HasPrefix(s, "{"), strings.HasPrefix(s, "["), strings.HasPrefix(s, `"`):
-		var v any
-		if err := json.Unmarshal([]byte(s), &v); err != nil {
-			return nil, fmt.Errorf("line %d: flow value is not JSON: %w", line, err)
-		}
-		return v, nil
-	case strings.HasPrefix(s, "'"):
-		if len(s) < 2 || !strings.HasSuffix(s, "'") {
-			return nil, fmt.Errorf("line %d: unterminated quote", line)
-		}
-		return strings.ReplaceAll(s[1:len(s)-1], "''", "'"), nil
-	case s == "true", s == "false":
-		return s == "true", nil
-	case s == "null", s == "~":
-		return nil, nil
-	case yamlNumber.MatchString(s):
-		// YAML would read these as numbers; the API's examples hold none
-		// that a test compares as strings.
-		return json.Number(s), nil
-	case strings.ContainsAny(s[:1], "&*!|>%@`") || strings.Contains(s, " #"):
-		return nil, fmt.Errorf("line %d: unsupported YAML %q", line, s)
-	}
-	return s, nil
 }

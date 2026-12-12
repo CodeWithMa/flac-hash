@@ -99,7 +99,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, api.Errorf(http.StatusNotFound, api.CodeNotFound, "no such endpoint"))
 	})
-	return s.logRequests(s.recoverPanics(mux))
+	return s.logAndRecover(mux)
 }
 
 func (s *server) adapt(h func(*server, http.ResponseWriter, *http.Request) error) http.HandlerFunc {
@@ -232,13 +232,17 @@ func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], 
 	if l == nil {
 		return nil
 	}
-	ok, wait := l.Allow(key, float64(max(cost, 1)), time.Now())
-	if ok {
+	var wait *ratelimit.WaitError
+	switch err := l.Allow(key, float64(max(cost, 1)), time.Now()); {
+	case err == nil:
 		return nil
+	case errors.As(err, &wait):
+		secs := max(1, int(math.Ceil(wait.Wait.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		return api.Errorf(http.StatusTooManyRequests, api.CodeRateLimited, "rate limit exceeded; retry in %d seconds", secs)
+	default:
+		return api.Errorf(http.StatusBadRequest, api.CodeTooManyItems, "the request holds more items than this server's rate limit ever allows at once; send fewer")
 	}
-	secs := max(1, int(math.Ceil(wait.Seconds())))
-	w.Header().Set("Retry-After", strconv.Itoa(secs))
-	return api.Errorf(http.StatusTooManyRequests, api.CodeRateLimited, "rate limit exceeded; retry in %d seconds", secs)
 }
 
 // IPv6 addresses are grouped by /64, the block one subscriber usually holds.
@@ -379,7 +383,7 @@ func (w *statusWriter) Write(b []byte) (int, error) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-func (s *server) logRequests(next http.Handler) http.Handler {
+func (s *server) logAndRecover(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
@@ -390,12 +394,6 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 				"status", sw.status,
 				"duration_ms", float64(time.Since(start).Microseconds())/1000)
 		}()
-		next.ServeHTTP(sw, r)
-	})
-}
-
-func (s *server) recoverPanics(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			v := recover()
 			if v == nil {
@@ -405,10 +403,10 @@ func (s *server) recoverPanics(next http.Handler) http.Handler {
 				panic(v)
 			}
 			s.Logger.Error("panic", "route", r.Pattern, "panic", fmt.Sprint(v))
-			if w.(*statusWriter).status == 0 {
-				writeError(w, api.Errorf(http.StatusInternalServerError, api.CodeInternal, "internal error"))
+			if sw.status == 0 {
+				writeError(sw, api.Errorf(http.StatusInternalServerError, api.CodeInternal, "internal error"))
 			}
 		}()
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(sw, r)
 	})
 }

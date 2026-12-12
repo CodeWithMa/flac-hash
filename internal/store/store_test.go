@@ -200,6 +200,30 @@ func TestSubmitterKeys(t *testing.T) {
 	}
 }
 
+func TestAnonymousSubmitterIsOneSubmitterNoKeyReaches(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, _ := newStore(t)
+	first, err := s.AnonymousSubmitter(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := s.AnonymousSubmitter(ctx)
+	if err != nil || second != first {
+		t.Fatalf("second AnonymousSubmitter = %d, %v; want %d", second, err, first)
+	}
+	for _, key := range []string{"", "anonymous", string(make([]byte, 32))} {
+		if _, err := s.Authenticate(ctx, key); !errors.Is(err, store.ErrUnauthorized) {
+			t.Errorf("Authenticate(%q) error = %v, want ErrUnauthorized", key, err)
+		}
+	}
+	id := identity(t, md5Of("a"), 44100, 1000)
+	if !submit(t, s, first, store.Observation{Audio: id, Recording: mbidOf("r")}) {
+		t.Fatal("anonymous submission was not created")
+	}
+	wantAssociations(t, associations(t, s, id), []assoc{{"r", "-", "-", 1}}, "r")
+}
+
 func TestSameMD5DifferentParametersAreDifferentAudio(t *testing.T) {
 	t.Parallel()
 	s, pool := newStore(t)

@@ -1,0 +1,45 @@
+# Starts Postgres and flac-hashd. Put POSTGRES_PASSWORD in a file named .env
+# next to this one first; .env.example shows the format. PUBLISH_ADDRESS
+# sets the host address and port of the API, 127.0.0.1:8080 by default.
+# FLAC_HASHD_IMAGE names the image that is built.
+name: flac-hash
+
+services:
+  db:
+    image: docker.io/library/postgres:18-alpine
+    environment:
+      POSTGRES_USER: flac_hash
+      POSTGRES_DB: flac_hash
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username", "flac_hash", "--dbname", "flac_hash"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  flac-hashd:
+    build:
+      context: .
+      dockerfile: Containerfile
+    image: ${FLAC_HASHD_IMAGE:-localhost/flac-hashd:latest}
+    environment:
+      FLAC_HASHD_DATABASE_URL: postgres://flac_hash@db:5432/flac_hash?sslmode=disable
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "${PUBLISH_ADDRESS:-127.0.0.1:8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "/flac-hashd", "healthcheck"]
+      interval: 10s
+      timeout: 6s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  db:

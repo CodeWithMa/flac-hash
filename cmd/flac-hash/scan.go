@@ -98,12 +98,20 @@ func (c counts) String() string {
 	return strings.Join(parts, ", ")
 }
 
+// nouns writes n and noun, adding an s unless n is 1.
+func nouns(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
 // skipped returns errSkipped when n of total files were skipped.
 func skipped(n, total int) error {
 	if n == 0 {
 		return nil
 	}
-	return fmt.Errorf("%w %d of %d files", errSkipped, n, total)
+	return fmt.Errorf("%w %d of %s", errSkipped, n, nouns(total, "file"))
 }
 
 type scanReport struct {
@@ -176,7 +184,7 @@ func (r scanReport) writeText(w io.Writer) error {
 		}
 	}
 	s := r.Summary
-	_, _ = fmt.Fprintf(tw, "%d files: %d usable, %d skipped", s.Files, s.Usable, s.Skipped.total())
+	_, _ = fmt.Fprintf(tw, "%s: %d usable, %d skipped", nouns(s.Files, "file"), s.Usable, s.Skipped.total())
 	if len(s.Skipped) > 0 {
 		_, _ = fmt.Fprintf(tw, " (%s)", s.Skipped)
 	}

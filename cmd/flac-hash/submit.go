@@ -202,7 +202,7 @@ func submitCommand(ctx context.Context, args []string, getenv func(string) strin
 	if *c.json {
 		err = writeJSON(stdout, r)
 		if n := r.Summary.Skipped[string(noRecordingMBID)]; n > 0 && err == nil {
-			_, _ = fmt.Fprintf(stderr, "flac-hash: %d files have no recording MBID. %s\n", n, picardHint)
+			_, _ = fmt.Fprintf(stderr, "flac-hash: %s no recording MBID. %s\n", haveNo(n), picardHint)
 		}
 	} else {
 		err = r.writeText(stdout)
@@ -261,6 +261,14 @@ func verify(ctx context.Context, files []scan.File, plan []submitFile, idx []int
 	return nil
 }
 
+// haveNo starts the sentence that n files lack a tag.
+func haveNo(n int) string {
+	if n == 1 {
+		return "1 file has"
+	}
+	return nouns(n, "file") + " have"
+}
+
 func firstLine(s string) string {
 	line, _, _ := strings.Cut(s, "\n")
 	return strings.TrimSpace(line)
@@ -304,7 +312,7 @@ func (r submitReport) writeText(w io.Writer) error {
 				unchanged: "already sent with this key, nothing new",
 				dryRun:    "dry run, not sent; the request body would be:",
 			}[g.Result]
-			_, _ = fmt.Fprintf(tw, "  group %d of %d: %d tracks, %s\n", i+1, len(d.Groups), len(g.Files), what)
+			_, _ = fmt.Fprintf(tw, "  group %d of %d: %s, %s\n", i+1, len(d.Groups), nouns(len(g.Files), "track"), what)
 			if g.Request != nil {
 				b, err := json.Marshal(g.Request)
 				if err != nil {
@@ -320,17 +328,17 @@ func (r submitReport) writeText(w io.Writer) error {
 		groups += len(d.Groups)
 	}
 	if s.DryRun {
-		_, _ = fmt.Fprintf(tw, "dry run: %d of %d files would be sent in %d groups; nothing was sent", s.Sent, s.Files, groups)
+		_, _ = fmt.Fprintf(tw, "dry run: %d of %s would be sent in %s; nothing was sent", s.Sent, nouns(s.Files, "file"), nouns(groups, "group"))
 	} else {
-		_, _ = fmt.Fprintf(tw, "%d of %d files sent in %d groups: %d new, %d already sent (nothing new), %d claims dropped",
-			s.Sent, s.Files, groups, s.GroupsCreated, s.GroupsUnchanged, s.DroppedClaims)
+		_, _ = fmt.Fprintf(tw, "%d of %s sent in %s: %d new, %d already sent (nothing new), %s dropped",
+			s.Sent, nouns(s.Files, "file"), nouns(groups, "group"), s.GroupsCreated, s.GroupsUnchanged, nouns(s.DroppedClaims, "claim"))
 	}
 	if len(s.Skipped) > 0 {
 		_, _ = fmt.Fprintf(tw, "; %d skipped (%s)", s.Skipped.total(), s.Skipped)
 	}
 	_, _ = fmt.Fprintln(tw)
 	if n := s.Skipped[string(noRecordingMBID)]; n > 0 {
-		_, _ = fmt.Fprintf(tw, "%d files have no recording MBID (MUSICBRAINZ_TRACKID tag). %s\n", n, picardHint)
+		_, _ = fmt.Fprintf(tw, "%s no recording MBID (MUSICBRAINZ_TRACKID tag). %s\n", haveNo(n), picardHint)
 	}
 	return tw.Flush()
 }

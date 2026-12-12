@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -99,7 +100,7 @@ func TestSubmitThenLookupRoundTrip(t *testing.T) {
 		map[string]string{"album/01.flac": "unknown", "album/02.flac": "unknown", "album/03.flac": "unknown"})
 
 	text, _ := w.mustRun(0, "submit", "album")
-	wantContains(t, text, "3 of 3 files sent in 1 groups: 1 new, 0 already sent")
+	wantContains(t, text, "3 of 3 files sent in 1 group: 1 new, 0 already sent")
 
 	var after lookupJSON
 	w.runJSON(0, &after, "lookup", "album")
@@ -317,7 +318,7 @@ func TestLookupFindsTheReleaseEachDirectoryAgreesOn(t *testing.T) {
 		t.Errorf("mixed: releases %+v, want %+v", releases["mixed"], want)
 	}
 	text, _ := w.mustRun(0, "lookup", "-names=false", "mixed")
-	wantContains(t, text, "2 of 4 files match release "+releaseMBID(1), "1 of 4 files match release "+releaseMBID(2))
+	wantContains(t, text, "2 of 4 files match release "+releaseMBID(1), "1 of 4 files matches release "+releaseMBID(2))
 }
 
 func TestRateLimitedLookupWaitsAndRetries(t *testing.T) {
@@ -419,7 +420,7 @@ func TestFailingMusicBrainzShowsMBIDs(t *testing.T) {
 		t.Errorf("names %+v and %+v from a failing MusicBrainz", a.Recording, a.Release)
 	}
 	text, _ := w.mustRun(0, "lookup", "album")
-	wantContains(t, text, "1 of 1 files match release "+releaseMBID(1), recordingMBID(1))
+	wantContains(t, text, "1 of 1 file matches release "+releaseMBID(1), recordingMBID(1))
 }
 
 func TestAPIKeyFromFileAndBadKeys(t *testing.T) {
@@ -458,7 +459,7 @@ func TestUsageAndExitCodes(t *testing.T) {
 		{[]string{"scan"}, 2, "give one or more files or directories"},
 		{[]string{"scan", "-jobs", "0", "album"}, 2, "-jobs must be at least 1"},
 		{[]string{"lookup", "-server", "ftp://example.org", "album"}, 2, "not an http or https URL"},
-		{[]string{"scan", "album"}, 0, "1 files: 1 usable"},
+		{[]string{"scan", "album"}, 0, "1 file: 1 usable"},
 		{[]string{"scan", "missing"}, 3, "no such file or directory"},
 		{[]string{"help"}, 0, "exit status:"},
 		{[]string{"scan", "-h"}, 0, "3 some files skipped"},
@@ -473,5 +474,35 @@ func TestUsageAndExitCodes(t *testing.T) {
 	_, stderr, code := w.run("lookup", "album")
 	if code != 2 || !strings.Contains(stderr, "set -server or FLAC_HASH_SERVER") {
 		t.Errorf("lookup without a server: exit %d\n%s", code, stderr)
+	}
+}
+
+func TestCountsOfOneAreSingular(t *testing.T) {
+	w := newWorld(t, worldOptions{})
+	w.write(tagged("album/01.flac", 1, 1), untagged("loose/01.flac", 2))
+
+	var all []string
+	run := func(want int, args ...string) string {
+		t.Helper()
+		stdout, stderr := w.mustRun(want, args...)
+		all = append(all, stdout, stderr)
+		return stdout + stderr
+	}
+	wantContains(t, run(0, "scan", "album"), "1 file: 1 usable, 0 skipped")
+	wantContains(t, run(0, "submit", "-dry-run", "album"), "dry run: 1 of 1 file would be sent in 1 group;")
+	wantContains(t, run(0, "submit", "album"),
+		"group 1 of 1: 1 track, new, stored",
+		"1 of 1 file sent in 1 group: 1 new, 0 already sent (nothing new), 0 claims dropped")
+	wantContains(t, run(0, "lookup", "album"), "1 of 1 file matches release", "1 file: 1 known, 0 unknown, 0 skipped")
+	wantContains(t, run(3, "submit", "loose"), "1 file has no recording MBID", "skipped 1 of 1 file\n")
+	stderr := w.runJSON(3, &submitJSON{}, "submit", "loose")
+	wantContains(t, stderr, "1 file has no recording MBID")
+	all = append(all, stderr)
+
+	slip := regexp.MustCompile(`\b1 (files|groups|tracks|claims)\b|\b1 file have\b|\b1 of 1 file match\b`)
+	for _, out := range all {
+		if s := slip.FindString(out); s != "" {
+			t.Errorf("output says %q:\n%s", s, out)
+		}
 	}
 }

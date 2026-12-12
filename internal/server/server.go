@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/CodeWithMa/flac-hash/internal/api"
 	"github.com/CodeWithMa/flac-hash/internal/ratelimit"
 	"github.com/CodeWithMa/flac-hash/internal/store"
 )
@@ -105,11 +106,11 @@ func New(cfg Config) http.Handler {
 		allow := strings.Join(allowed, ", ")
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Allow", allow)
-			writeError(w, errorf(http.StatusMethodNotAllowed, codeMethodNotAllowed, "%s is not allowed here; use %s", r.Method, allow))
+			writeError(w, api.Errorf(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed, "%s is not allowed here; use %s", r.Method, allow))
 		})
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		writeError(w, errorf(http.StatusNotFound, codeNotFound, "no such endpoint"))
+		writeError(w, api.Errorf(http.StatusNotFound, api.CodeNotFound, "no such endpoint"))
 	})
 	return s.logRequests(s.recoverPanics(mux))
 }
@@ -117,26 +118,26 @@ func New(cfg Config) http.Handler {
 func (s *server) adapt(h func(*server, http.ResponseWriter, *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		err := h(s, w, r)
-		var e *apiError
+		var e *api.Error
 		switch {
 		case err == nil:
 		case errors.As(err, &e):
 			writeError(w, e)
 		case errors.Is(err, store.ErrLookupTimeout):
-			writeError(w, errorf(http.StatusServiceUnavailable, codeLookupTimeout, "the lookup took too long; retry with fewer items"))
+			writeError(w, api.Errorf(http.StatusServiceUnavailable, api.CodeLookupTimeout, "the lookup took too long; retry with fewer items"))
 		default:
 			s.Logger.Error("request failed", "route", r.Pattern, "error", err)
-			writeError(w, errorf(http.StatusInternalServerError, codeInternal, "internal error"))
+			writeError(w, api.Errorf(http.StatusInternalServerError, api.CodeInternal, "internal error"))
 		}
 	}
 }
 
 func (s *server) lookup(w http.ResponseWriter, r *http.Request) error {
-	var req lookupRequest
+	var req api.LookupRequest
 	if err := decode(w, r, maxLookupBody, &req); err != nil {
 		return err
 	}
-	queries, err := req.parse()
+	queries, err := parseLookup(req)
 	if err != nil {
 		return err
 	}
@@ -147,7 +148,7 @@ func (s *server) lookup(w http.ResponseWriter, r *http.Request) error {
 	if lerr != nil {
 		return lerr
 	}
-	resp := lookupResponse{Results: make([]result, len(results))}
+	resp := api.LookupResponse{Results: make([]api.Result, len(results))}
 	for i, res := range results {
 		resp.Results[i] = newResult(res)
 	}
@@ -176,11 +177,11 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var req submissionRequest
+	var req api.SubmissionRequest
 	if err := decode(w, r, maxSubmissionBody, &req); err != nil {
 		return err
 	}
-	group, perr := req.parse()
+	group, perr := parseSubmission(req)
 	if perr != nil {
 		return perr
 	}
@@ -189,7 +190,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) error {
 	}
 	res, err := s.Store.Submit(r.Context(), submitter, group)
 	if errors.Is(err, store.ErrUnauthorized) {
-		return unauthorized(w, codeInvalidAPIKey, "unknown or disabled API key")
+		return unauthorized(w, api.CodeInvalidAPIKey, "unknown or disabled API key")
 	}
 	if err != nil {
 		return err
@@ -198,7 +199,7 @@ func (s *server) submit(w http.ResponseWriter, r *http.Request) error {
 	if res.Created {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, submissionResponse{Created: res.Created, DroppedClaims: res.DroppedClaims})
+	writeJSON(w, status, api.SubmissionResponse{Created: res.Created, DroppedClaims: res.DroppedClaims})
 	return nil
 }
 
@@ -210,15 +211,15 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (store.Sub
 		return s.Anonymous, s.ipKey(r), nil
 	}
 	if header == "" {
-		return 0, clientKey{}, unauthorized(w, codeMissingAPIKey, "submissions need an API key in an Authorization: Bearer header")
+		return 0, clientKey{}, unauthorized(w, api.CodeMissingAPIKey, "submissions need an API key in an Authorization: Bearer header")
 	}
 	scheme, key, ok := strings.Cut(header, " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || key == "" {
-		return 0, clientKey{}, unauthorized(w, codeInvalidAPIKey, "the Authorization header must be Bearer followed by an API key")
+		return 0, clientKey{}, unauthorized(w, api.CodeInvalidAPIKey, "the Authorization header must be Bearer followed by an API key")
 	}
 	id, err := s.Store.Authenticate(r.Context(), key)
 	if errors.Is(err, store.ErrUnauthorized) {
-		return 0, clientKey{}, unauthorized(w, codeInvalidAPIKey, "unknown or disabled API key")
+		return 0, clientKey{}, unauthorized(w, api.CodeInvalidAPIKey, "unknown or disabled API key")
 	}
 	if err != nil {
 		return 0, clientKey{}, err
@@ -226,9 +227,9 @@ func (s *server) authenticate(w http.ResponseWriter, r *http.Request) (store.Sub
 	return id, s.hashKey('s', binary.BigEndian.AppendUint64(nil, uint64(id))), nil
 }
 
-func unauthorized(w http.ResponseWriter, code, message string) *apiError {
+func unauthorized(w http.ResponseWriter, code, message string) *api.Error {
 	w.Header().Set("WWW-Authenticate", "Bearer")
-	return errorf(http.StatusUnauthorized, code, "%s", message)
+	return api.Errorf(http.StatusUnauthorized, code, "%s", message)
 }
 
 func (s *server) healthz(w http.ResponseWriter, r *http.Request) error {
@@ -236,14 +237,14 @@ func (s *server) healthz(w http.ResponseWriter, r *http.Request) error {
 	defer cancel()
 	if err := s.Ping(ctx); err != nil {
 		s.Logger.Error("health check failed", "error", err)
-		return errorf(http.StatusServiceUnavailable, codeDatabaseUnavailable, "the database is unavailable")
+		return api.Errorf(http.StatusServiceUnavailable, api.CodeDatabaseUnavailable, "the database is unavailable")
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	return nil
 }
 
 // charge takes cost tokens for key, or returns a 429 with Retry-After.
-func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], key clientKey, cost int) *apiError {
+func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], key clientKey, cost int) *api.Error {
 	if l == nil {
 		return nil
 	}
@@ -253,7 +254,7 @@ func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], 
 	}
 	secs := max(1, int(math.Ceil(wait.Seconds())))
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
-	return errorf(http.StatusTooManyRequests, codeRateLimited, "rate limit exceeded; retry in %d seconds", secs)
+	return api.Errorf(http.StatusTooManyRequests, api.CodeRateLimited, "rate limit exceeded; retry in %d seconds", secs)
 }
 
 // ipKey is the limiter key of the request's client address. IPv6 addresses
@@ -303,12 +304,12 @@ func (s *server) hashKey(kind byte, b []byte) clientKey {
 
 // decode reads a JSON body of at most limit bytes into dst. It rejects other
 // media types, unknown fields and anything after the value.
-func decode(w http.ResponseWriter, r *http.Request, limit int64, dst any) *apiError {
+func decode(w http.ResponseWriter, r *http.Request, limit int64, dst any) *api.Error {
 	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mt != "application/json" {
-		return errorf(http.StatusUnsupportedMediaType, codeUnsupportedMediaType, "the body must be application/json")
+		return api.Errorf(http.StatusUnsupportedMediaType, api.CodeUnsupportedMediaType, "the body must be application/json")
 	}
-	tooLarge := errorf(http.StatusRequestEntityTooLarge, codeBodyTooLarge, "the body exceeds %d bytes", limit)
+	tooLarge := api.Errorf(http.StatusRequestEntityTooLarge, api.CodeBodyTooLarge, "the body exceeds %d bytes", limit)
 	if r.ContentLength > limit {
 		return tooLarge
 	}
@@ -317,7 +318,7 @@ func decode(w http.ResponseWriter, r *http.Request, limit int64, dst any) *apiEr
 	err = dec.Decode(dst)
 	if err == nil {
 		if dec.Decode(&struct{}{}) != io.EOF {
-			return errorf(http.StatusBadRequest, codeMalformedJSON, "the body must hold one JSON value and nothing after it")
+			return api.Errorf(http.StatusBadRequest, api.CodeMalformedJSON, "the body must hold one JSON value and nothing after it")
 		}
 		return nil
 	}
@@ -333,11 +334,11 @@ func decode(w http.ResponseWriter, r *http.Request, limit int64, dst any) *apiEr
 		if path != "" {
 			what = path
 		}
-		return errorf(http.StatusBadRequest, codeMalformedJSON, "%s must be %s", what, jsonKind(typeErr.Type)).at("%s", path)
+		return api.Errorf(http.StatusBadRequest, api.CodeMalformedJSON, "%s must be %s", what, jsonKind(typeErr.Type)).At("%s", path)
 	case strings.HasPrefix(err.Error(), "json: unknown field "):
-		return errorf(http.StatusBadRequest, codeUnknownField, "%s", strings.TrimPrefix(err.Error(), "json: "))
+		return api.Errorf(http.StatusBadRequest, api.CodeUnknownField, "%s", strings.TrimPrefix(err.Error(), "json: "))
 	default:
-		return errorf(http.StatusBadRequest, codeMalformedJSON, "the body is not valid JSON")
+		return api.Errorf(http.StatusBadRequest, api.CodeMalformedJSON, "the body is not valid JSON")
 	}
 }
 
@@ -372,8 +373,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeError(w http.ResponseWriter, e *apiError) {
-	writeJSON(w, e.Status, errorResponse{e})
+func writeError(w http.ResponseWriter, e *api.Error) {
+	writeJSON(w, e.Status, api.ErrorResponse{Error: e})
 }
 
 // statusWriter records the status a handler wrote.
@@ -429,7 +430,7 @@ func (s *server) recoverPanics(next http.Handler) http.Handler {
 			}
 			s.Logger.Error("panic", "route", r.Pattern, "panic", fmt.Sprint(v))
 			if w.(*statusWriter).status == 0 {
-				writeError(w, errorf(http.StatusInternalServerError, codeInternal, "internal error"))
+				writeError(w, api.Errorf(http.StatusInternalServerError, api.CodeInternal, "internal error"))
 			}
 		}()
 		next.ServeHTTP(w, r)

@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/CodeWithMa/flac-hash/internal/api"
 	"github.com/CodeWithMa/flac-hash/internal/pgtest"
 	"github.com/CodeWithMa/flac-hash/internal/server"
 	"github.com/CodeWithMa/flac-hash/internal/store"
@@ -721,5 +722,13 @@ func TestNothingIdentifiesClients(t *testing.T) {
 	}
 	if ids.MatchString(logs) || regexp.MustCompile(idValue).MatchString(strings.ReplaceAll(logs, `"status":`, "")) {
 		t.Errorf("logs name a submitter:\n%s", logs)
+	}
+}
+
+func TestClientItemLimitIsTheStoreLimit(t *testing.T) {
+	for name, limit := range map[string]int{"lookup items": store.MaxLookupItems, "group tracks": store.MaxGroupSize} {
+		if limit != api.MaxItems {
+			t.Errorf("the store allows %d %s, the client sends up to api.MaxItems = %d", limit, name, api.MaxItems)
+		}
 	}
 }

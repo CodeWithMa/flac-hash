@@ -111,7 +111,7 @@ Traefik runs on the host network, because rootless podman port forwarding hides 
 
 You need a DNS name that points at the host. Let's Encrypt connects to the name on port 80 to check it.
 
-1. Add the public values to `.env`:
+1. Create `.env` as in [Run a server with compose](#run-a-server-with-compose), and then add the public values:
 
 	```sh
 	PUBLIC_HOSTNAME=example.duckdns.org
@@ -144,7 +144,7 @@ You need a DNS name that points at the host. Let's Encrypt connects to the name 
 
 	Traefik keeps its certificate in `acme.json` on the `acme` volume. Pass both `-f` options to every `podman-compose` command for this project, including `exec` and `down`.
 
-5. Check that the server answers over HTTPS:
+5. Check that the server answers over HTTPS. Replace `example.duckdns.org` with your `PUBLIC_HOSTNAME`:
 
 	```sh
 	curl https://example.duckdns.org/healthz

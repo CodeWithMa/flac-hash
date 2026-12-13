@@ -49,7 +49,7 @@ Each command takes one or more files or directories. Directories are walked recu
 
 	For each file, lookup shows the recording that the most submitters reported and how many submitters reported it. For each directory, it shows which releases the files agree on, such as `3 of 3 files match release ...`. Names come from the MusicBrainz web service, at most one request a second, and are cached on disk for 30 days. Pass `-names=false` to show MBIDs only.
 
-4. Submit the files' MBIDs. Submitting needs an API key from the server's operator, unless the server runs with `-require-key=false`.
+4. Submit the files' MBIDs. Submitting needs an API key, unless the server runs with `-require-key=false`. Get one from the server's operator, or, on a server that offers sign-up, by signing in with your MusicBrainz account at the server's `/signup` page.
 
 	```sh
 	export FLAC_HASH_API_KEY=...
@@ -105,7 +105,7 @@ To stop the services, run `podman-compose down`. Add `--volumes` only if you wan
 
 ## Run a public server with Traefik
 
-`deploy/compose.public.yaml` adds [Traefik](https://traefik.io/traefik/) in front of the compose services. Traefik serves the API over HTTPS with a Let's Encrypt certificate and redirects HTTP to HTTPS. `flac-hashd` takes each client's address from the `X-Forwarded-For` header that Traefik sets, so rate limits apply per client. The override sets that header for `flac-hashd`, so never use the override without Traefik.
+`deploy/compose.public.yaml` adds [Traefik](https://traefik.io/traefik/) in front of the compose services. Traefik serves the API over HTTPS with a Let's Encrypt certificate and redirects HTTP to HTTPS. `flac-hashd` takes each client's address from the `X-Forwarded-For` header that Traefik sets, so rate limits apply per client. The override sets that header for `flac-hashd`, so never use the override without Traefik. The override also turns on [sign-up through MusicBrainz](#sign-up-through-musicbrainz).
 
 Traefik runs on the host network, because rootless podman port forwarding hides each client's address. Traefik reaches `flac-hashd` on `127.0.0.1:8080`, so leave `PUBLISH_ADDRESS` at its default.
 
@@ -119,6 +119,16 @@ You need a DNS name that points at the host. Let's Encrypt connects to the name 
 	```
 
 	Traefik serves `PUBLIC_HOSTNAME` and gets its certificate. Let's Encrypt registers the account with `ACME_EMAIL`.
+
+	Register an application at [musicbrainz.org/account/applications](https://musicbrainz.org/account/applications) with the callback URL `https://` followed by your `PUBLIC_HOSTNAME` and `/signup/callback`, such as `https://example.duckdns.org/signup/callback`. Add its client ID and secret and a sign-up secret to `.env`:
+
+	```sh
+	FLAC_HASHD_MUSICBRAINZ_CLIENT_ID=...
+	FLAC_HASHD_MUSICBRAINZ_CLIENT_SECRET=...
+	FLAC_HASHD_SIGNUP_SECRET=...
+	```
+
+	Make the sign-up secret once with `openssl rand -base64 32` and keep it. If it is lost or changed, every returning user becomes a new submitter.
 
 2. Let rootless podman bind ports 80 and 443:
 
@@ -167,7 +177,7 @@ All `flac-hashd` commands except `healthcheck` connect to the database named by 
 | --- | --- |
 | `serve` | Serves the HTTP API. Applies pending migrations first unless `-migrate=false`. |
 | `migrate` | Applies pending migrations and exits. |
-| `submitter create -name N` | Adds a submitter and prints its API key once. The name is for operators only. |
+| `submitter create -name N` | Adds a submitter and prints its API key once. The name is for operators only. Submitters made through sign-up are named `musicbrainz`. |
 | `submitter disable ID` | Stops the submitter's key from working and its claims from counting in lookups. Deletes nothing. |
 | `submitter purge ID` | Deletes the claims of a disabled submitter. Its submission history stays. |
 | `healthcheck` | Exits 0 if the server on `-listen` on this machine answers `GET /healthz` with 200. |
@@ -210,6 +220,13 @@ The variable is `FLAC_HASHD_` and the flag name in upper case, with `-` as `_`.
 | `-client-ip-header` | `FLAC_HASHD_CLIENT_IP_HEADER` | none | serve | Take the client address from the last entry of this header, such as `X-Forwarded-For`. Set it only behind a proxy that sets the header. |
 | `-lookup-timeout` | `FLAC_HASHD_LOOKUP_TIMEOUT` | `5s` | serve | The longest one lookup may run in the database. |
 | `-shutdown-timeout` | `FLAC_HASHD_SHUTDOWN_TIMEOUT` | `30s` | serve | The longest to wait for requests in flight after SIGINT or SIGTERM. |
+| `-public-url` | `FLAC_HASHD_PUBLIC_URL` | none | serve | The URL that browsers reach the server at, such as `https://example.org`, with no path. Sign-up needs it. |
+| `-musicbrainz-client-id` | `FLAC_HASHD_MUSICBRAINZ_CLIENT_ID` | none | serve | The client ID of the server's MusicBrainz application. Sign-up needs it. |
+| `-musicbrainz-client-secret` | `FLAC_HASHD_MUSICBRAINZ_CLIENT_SECRET` | none | serve | The client secret of the server's MusicBrainz application. Sign-up needs it. Set it in the environment, not on the command line. |
+| `-signup-secret` | `FLAC_HASHD_SIGNUP_SECRET` | none | serve | At least 32 random characters that key the hash of each MusicBrainz user ID. Sign-up needs it. Losing or changing it makes every returning user a new submitter. Set it in the environment. |
+| `-musicbrainz-url` | `FLAC_HASHD_MUSICBRAINZ_URL` | `https://musicbrainz.org` | serve | The MusicBrainz server that sign-up sends people to. |
+| `-signup-rate` | `FLAC_HASHD_SIGNUP_RATE` | `5` | serve | Sign-ups per hour per client address. 0 for no limit. |
+| `-signup-burst` | `FLAC_HASHD_SIGNUP_BURST` | `5` | serve | Sign-ups a client address may make at once. At least 1 when a rate is set. |
 
 The Postgres driver also reads the libpq environment variables, such as `PGPASSWORD`. The compose file uses `PGPASSWORD`, so the password does not have to be escaped inside the URL.
 
@@ -222,6 +239,7 @@ The compose file reads these variables from `.env`:
 | `FLAC_HASHD_IMAGE` | `localhost/flac-hashd:latest` | The name of the image that compose builds. |
 | `PUBLIC_HOSTNAME` | none | The DNS name that Traefik serves. Only `deploy/compose.public.yaml` reads it. |
 | `ACME_EMAIL` | none | The email address of the Let's Encrypt account. Only `deploy/compose.public.yaml` reads it. |
+| `FLAC_HASHD_MUSICBRAINZ_CLIENT_ID`, `FLAC_HASHD_MUSICBRAINZ_CLIENT_SECRET`, `FLAC_HASHD_SIGNUP_SECRET` | none | The sign-up settings that `deploy/compose.public.yaml` passes to `flac-hashd`. It sets `FLAC_HASHD_PUBLIC_URL` from `PUBLIC_HOSTNAME`. |
 
 ## API
 
@@ -235,6 +253,18 @@ The compose file reads these variables from `.env`:
 | `GET /healthz` | Answers 200 when the server can reach its database. |
 
 A lookup answers, for each audio, every association of recording, release, and track MBIDs that submitters reported, with the number of distinct submitters and the first and last seen dates. The association with the most submitters comes first. A response holds at most 20 audio rows per bare MD5 and 50 associations per audio, and flags when it left rows out. The API never names or identifies a submitter.
+
+## Sign up through MusicBrainz
+
+A server can hand out API keys to anyone with a MusicBrainz account. Sign-up is on when `serve` has all four of `-public-url`, `-musicbrainz-client-id`, `-musicbrainz-client-secret`, and `-signup-secret`, and off when it has none of them. Some but not all of them is an error, and so is sign-up with `-require-key=false`.
+
+| Route | What it does |
+| --- | --- |
+| `GET /signup` | A page that says what the server stores and has a button to sign in with MusicBrainz. |
+| `POST /signup` | Sends the browser to MusicBrainz to sign in. |
+| `GET /signup/callback` | Where MusicBrainz sends the browser back. Shows a new API key once. |
+
+The server keeps one keyed hash of the MusicBrainz user ID and nothing else about the account. It revokes the MusicBrainz token as soon as it has read the ID. Signing in again with the same account gives a new key, stops the old one, and keeps the submissions. A disabled submitter gets no key. The callback is limited per client address by `-signup-rate` and `-signup-burst`. These pages are for browsers and are not part of the API in `api/openapi.yaml`.
 
 ## Development
 
@@ -284,7 +314,7 @@ The code is licensed under GPL-2.0-only. See [LICENSE](LICENSE). The data that a
 
 ## Future work
 
-- A public server, with sign-up through MusicBrainz OAuth.
+- A live public server.
 - Public CC0 data dumps.
 - A background job that checks that submitted MBIDs exist in MusicBrainz.
 - A server endpoint that matches a set of checksums to a release.

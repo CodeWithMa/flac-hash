@@ -6,4 +6,4 @@
 
 **Rejected alternative.** None recorded.
 
-**Consequences.** There is no sign-up. Each key is printed once and cannot be shown again.
+**Consequences.** Each key is printed once and cannot be shown again. There was no sign-up until [0027](0027-musicbrainz-oauth-signup.md) added it through MusicBrainz OAuth. The command stays for self-hosters.

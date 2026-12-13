@@ -1,4 +1,6 @@
+.env.example	At least 32 random characters, such as from openssl rand -base64 32. Keep it: a new one makes every returning user a new submitter.
 .env.example	Only deploy/compose.public.yaml reads these.
+.env.example	Register an application at https://musicbrainz.org/account/applications with the callback URL https://<PUBLIC_HOSTNAME>/signup/callback.
 Makefile	Licences that may be linked into a GPL-2.0-only program. go-licenses reports GPL-2.0 for both -only and -or-later. MPL-2.0 is compatible through its Secondary Licence clause. GPL-3.0, LGPL-3.0 and Apache-2.0 are not.
 cmd/flac-hash/scan.go	A line without tabs ends a tabwriter column block, so notes inside the table would break its alignment.
 internal/api/api.go	Numbers are wide so that a value out of range reaches the server's validation rather than failing to decode.

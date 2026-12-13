@@ -6,4 +6,4 @@
 
 **Rejected alternative.** None recorded.
 
-**Consequences.** No public server exists. Each item is future work, and the README lists it.
+**Consequences.** No public server exists. Each item is future work, and the README lists it. [0027](0027-musicbrainz-oauth-signup.md) has since added OAuth sign-up, so the README no longer lists it.

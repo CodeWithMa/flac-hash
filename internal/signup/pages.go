@@ -15,6 +15,7 @@ const (
 	disabled
 	internalFailed
 	rateLimited
+	crossSite
 )
 
 type errorPage struct {
@@ -31,6 +32,7 @@ var outcomes = [...]errorPage{
 	disabled:       {http.StatusForbidden, "Account disabled", "The operator of this server disabled the submitter of this MusicBrainz account, so it gets no key.", false},
 	internalFailed: {http.StatusInternalServerError, "Sign-up failed", "This server could not make a key. Try again later.", true},
 	rateLimited:    {http.StatusTooManyRequests, "Too many sign-ups", "Too many sign-ups came from your network. Try again later.", false},
+	crossSite:      {http.StatusForbidden, "Sign-up refused", "This sign-up did not start from this server's page.", true},
 }
 
 func fail(w http.ResponseWriter, o outcome) {

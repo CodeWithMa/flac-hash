@@ -508,6 +508,23 @@ func TestUserIDAsJSONStringIsTheSameAccount(t *testing.T) {
 	}
 }
 
+func TestCrossSiteStartIsRefused(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	for _, headers := range [][]string{
+		{"Sec-Fetch-Site", "cross-site"},
+		{"Origin", "https://evil.example"},
+	} {
+		w := h.do("POST", "/signup", nil, headers...)
+		if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+			t.Errorf("POST /signup with %v: %d, %d cookies; want 403 and none", headers, w.Code, len(w.Result().Cookies()))
+		}
+	}
+	if w := h.do("POST", "/signup", nil, "Sec-Fetch-Site", "same-origin"); w.Code != http.StatusSeeOther {
+		t.Errorf("same-origin POST /signup: %d, want 303", w.Code)
+	}
+}
+
 func TestSignInsAreRateLimitedPerAddress(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(_ *signup.Config, c *server.Config) {

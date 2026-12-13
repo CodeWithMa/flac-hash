@@ -28,6 +28,7 @@ const (
 	cookieName       = "flac_hash_signup"
 	maxUpstreamBody  = 1 << 20
 	upstreamDeadline = 15 * time.Second
+	revokeDeadline   = 5 * time.Second
 )
 
 type Store interface {
@@ -51,13 +52,14 @@ type Handler struct {
 	Config
 	cookieKey [32]byte
 	mux       *http.ServeMux
+	sameSite  *http.CrossOriginProtection
 }
 
 func New(cfg Config) *Handler {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	h := &Handler{Config: cfg, mux: http.NewServeMux()}
+	h := &Handler{Config: cfg, mux: http.NewServeMux(), sameSite: http.NewCrossOriginProtection()}
 	_, _ = rand.Read(h.cookieKey[:])
 	h.mux.HandleFunc("GET "+Path, h.page)
 	h.mux.HandleFunc("POST "+Path, h.start)
@@ -91,6 +93,10 @@ type pending struct {
 }
 
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) {
+	if h.sameSite.Check(r) != nil {
+		fail(w, crossSite)
+		return
+	}
 	p := pending{state: randomString(16), verifier: randomString(32), expires: h.Now().Add(StateLifetime)}
 	http.SetCookie(w, h.cookie(h.seal(p), int(StateLifetime.Seconds())))
 	challenge := sha256.Sum256([]byte(p.verifier))
@@ -192,9 +198,12 @@ func (h *Handler) mac(payload string) string {
 type userID int64
 
 func (id *userID) UnmarshalJSON(b []byte) error {
-	n, err := strconv.ParseInt(strings.Trim(string(b), `"`), 10, 64)
+	if len(b) >= 2 && b[0] == '"' && b[len(b)-1] == '"' {
+		b = b[1 : len(b)-1]
+	}
+	n, err := strconv.ParseInt(string(b), 10, 64)
 	if err != nil {
-		return fmt.Errorf("metabrainz_user_id %s is not a whole number", b)
+		return errors.New("metabrainz_user_id is not a whole number")
 	}
 	*id = userID(n)
 	return nil
@@ -228,7 +237,9 @@ func (h *Handler) identify(ctx context.Context, code, verifier string) (userID, 
 		ID userID `json:"metabrainz_user_id"`
 	}
 	err = h.call(ctx, "/oauth2/userinfo", nil, token.AccessToken, &info)
-	if rerr := h.call(ctx, "/oauth2/revoke", url.Values{
+	revokeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), revokeDeadline)
+	defer cancel()
+	if rerr := h.call(revokeCtx, "/oauth2/revoke", url.Values{
 		"token":           {token.AccessToken},
 		"token_type_hint": {"access_token"},
 		"client_id":       {h.ClientID},

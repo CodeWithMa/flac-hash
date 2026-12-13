@@ -384,6 +384,7 @@ func TestConfiguration(t *testing.T) {
 		{[]string{"serve", "-database-url", url, "-require-key=false", "-public-url", "https://flac-hash.example"}, signupEnv(signupSecret), "needs -require-key"},
 		{[]string{"serve", "-database-url", url, "-public-url", "https://flac-hash.example"}, signupEnv("short"), "-signup-secret must be at least 32"},
 		{[]string{"serve", "-database-url", url, "-public-url", "https://flac-hash.example/api"}, signupEnv(signupSecret), "-public-url must be"},
+		{[]string{"serve", "-database-url", url, "-public-url", "http://flac-hash.example"}, signupEnv(signupSecret), "-public-url must be"},
 		{[]string{"serve", "-database-url", url, "-signup-burst", "0"}, nil, "-signup-burst must be at least 1"},
 		{[]string{"submitter", "create", "-database-url", url}, nil, "-name is required"},
 		{[]string{"submitter", "disable", "-database-url", url, "x"}, nil, "not a submitter ID"},

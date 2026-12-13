@@ -321,10 +321,25 @@ func signupEnabled(clientID, clientSecret, secret, publicURL string, requireKey 
 		return false, fmt.Errorf("%w: -signup-secret must be at least %d characters", errUsage, minSignupSecret)
 	}
 	u, err := url.Parse(publicURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
-		return false, fmt.Errorf("%w: -public-url must be an http or https URL with no path, such as https://example.org", errUsage)
+	if err != nil || !secureOrigin(u) || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false, fmt.Errorf("%w: -public-url must be an https URL with no path, such as https://example.org, or http on localhost", errUsage)
 	}
 	return true, nil
+}
+
+func secureOrigin(u *url.URL) bool {
+	switch {
+	case u.Host == "":
+		return false
+	case u.Scheme == "https":
+		return true
+	case u.Scheme != "http":
+		return false
+	case u.Hostname() == "localhost":
+		return true
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return err == nil && ip.IsLoopback()
 }
 
 func healthcheck(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {

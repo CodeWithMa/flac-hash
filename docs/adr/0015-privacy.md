@@ -6,4 +6,4 @@
 
 **Rejected alternative.** None recorded.
 
-**Consequences.** The request log holds the method, route, status, and duration of each request. The rate limiters key clients by a hash with a random secret that lives only in the process. A reverse proxy in front of `flac-hashd` keeps its own logs, which this decision does not cover.
+**Consequences.** The request log holds the method, route, status, and duration of each request. The rate limiters key clients by a hash with a random secret that lives only in the process. A reverse proxy in front of `flac-hashd` keeps its own logs, which this decision does not cover. Sign-up through MusicBrainz, in [0027](0027-musicbrainz-oauth-signup.md), adds one value per submitter: a keyed hash of the MusicBrainz user ID.

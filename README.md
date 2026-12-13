@@ -220,7 +220,7 @@ The variable is `FLAC_HASHD_` and the flag name in upper case, with `-` as `_`.
 | `-client-ip-header` | `FLAC_HASHD_CLIENT_IP_HEADER` | none | serve | Take the client address from the last entry of this header, such as `X-Forwarded-For`. Set it only behind a proxy that sets the header. |
 | `-lookup-timeout` | `FLAC_HASHD_LOOKUP_TIMEOUT` | `5s` | serve | The longest one lookup may run in the database. |
 | `-shutdown-timeout` | `FLAC_HASHD_SHUTDOWN_TIMEOUT` | `30s` | serve | The longest to wait for requests in flight after SIGINT or SIGTERM. |
-| `-public-url` | `FLAC_HASHD_PUBLIC_URL` | none | serve | The URL that browsers reach the server at, such as `https://example.org`, with no path. Sign-up needs it. |
+| `-public-url` | `FLAC_HASHD_PUBLIC_URL` | none | serve | The URL that browsers reach the server at, such as `https://example.org`, with no path. It must be https, except on localhost. Sign-up needs it. |
 | `-musicbrainz-client-id` | `FLAC_HASHD_MUSICBRAINZ_CLIENT_ID` | none | serve | The client ID of the server's MusicBrainz application. Sign-up needs it. |
 | `-musicbrainz-client-secret` | `FLAC_HASHD_MUSICBRAINZ_CLIENT_SECRET` | none | serve | The client secret of the server's MusicBrainz application. Sign-up needs it. Set it in the environment, not on the command line. |
 | `-signup-secret` | `FLAC_HASHD_SIGNUP_SECRET` | none | serve | At least 32 random characters that key the hash of each MusicBrainz user ID. Sign-up needs it. Losing or changing it makes every returning user a new submitter. Set it in the environment. |

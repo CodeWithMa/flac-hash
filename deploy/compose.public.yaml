@@ -1,0 +1,33 @@
+services:
+  traefik:
+    image: docker.io/library/traefik:v3.8.2
+    network_mode: host
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.web.http.redirections.entrypoint.scheme=https
+      - --entrypoints.websecure.address=:443
+      - --entrypoints.websecure.http.tls.certresolver=letsencrypt
+      - --certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:?set ACME_EMAIL in .env}
+      - --certificatesresolvers.letsencrypt.acme.storage=/acme/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --providers.file.filename=/etc/traefik/dynamic.yaml
+    environment:
+      PUBLIC_HOSTNAME: ${PUBLIC_HOSTNAME:?set PUBLIC_HOSTNAME in .env}
+    volumes:
+      - ./deploy/traefik.yaml:/etc/traefik/dynamic.yaml:ro,Z
+      - acme:/acme
+    depends_on:
+      - flac-hashd
+    restart: always
+
+  db:
+    restart: always
+
+  flac-hashd:
+    environment:
+      FLAC_HASHD_CLIENT_IP_HEADER: X-Forwarded-For
+    restart: always
+
+volumes:
+  acme:

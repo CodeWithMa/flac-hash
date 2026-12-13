@@ -23,6 +23,7 @@ import (
 
 	"github.com/CodeWithMa/flac-hash/internal/api"
 	"github.com/CodeWithMa/flac-hash/internal/ratelimit"
+	"github.com/CodeWithMa/flac-hash/internal/signup"
 	"github.com/CodeWithMa/flac-hash/internal/store"
 )
 
@@ -45,6 +46,8 @@ type Config struct {
 	// empty, the client is the direct peer.
 	ClientIPHeader string
 	Logger         *slog.Logger
+	Signup         *signup.Handler
+	SignupLimit    Limit
 }
 
 type route struct {
@@ -63,6 +66,7 @@ type server struct {
 	Config
 	lookupLimiter *ratelimit.Limiter[clientKey]
 	submitLimiter *ratelimit.Limiter[clientKey]
+	signupLimiter *ratelimit.Limiter[clientKey]
 	secret        [32]byte
 }
 
@@ -76,6 +80,9 @@ func New(cfg Config) http.Handler {
 	}
 	if cfg.Submit.Rate > 0 {
 		s.submitLimiter = ratelimit.New[clientKey](cfg.Submit.Rate, cfg.Submit.Burst, MaxClients)
+	}
+	if cfg.SignupLimit.Rate > 0 {
+		s.signupLimiter = ratelimit.New[clientKey](cfg.SignupLimit.Rate, cfg.SignupLimit.Burst, MaxClients)
 	}
 
 	mux := http.NewServeMux()
@@ -95,6 +102,10 @@ func New(cfg Config) http.Handler {
 			w.Header().Set("Allow", allow)
 			writeError(w, api.Errorf(http.StatusMethodNotAllowed, api.CodeMethodNotAllowed, "%s is not allowed here; use %s", r.Method, allow))
 		})
+	}
+	if cfg.Signup != nil {
+		mux.Handle(signup.Path, cfg.Signup)
+		mux.HandleFunc(signup.CallbackPath, s.signupCallback)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, api.Errorf(http.StatusNotFound, api.CodeNotFound, "no such endpoint"))
@@ -228,6 +239,22 @@ func (s *server) healthz(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (s *server) signupCallback(w http.ResponseWriter, r *http.Request) {
+	var wait *ratelimit.WaitError
+	if s.signupLimiter != nil && errors.As(s.signupLimiter.Allow(s.ipKey(r), 1, time.Now()), &wait) {
+		retryAfter(w, wait)
+		s.Signup.RateLimited(w)
+		return
+	}
+	s.Signup.ServeHTTP(w, r)
+}
+
+func retryAfter(w http.ResponseWriter, wait *ratelimit.WaitError) int {
+	secs := max(1, int(math.Ceil(wait.Wait.Seconds())))
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	return secs
+}
+
 func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], key clientKey, cost int) *api.Error {
 	if l == nil {
 		return nil
@@ -237,8 +264,7 @@ func (s *server) charge(w http.ResponseWriter, l *ratelimit.Limiter[clientKey], 
 	case err == nil:
 		return nil
 	case errors.As(err, &wait):
-		secs := max(1, int(math.Ceil(wait.Wait.Seconds())))
-		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		secs := retryAfter(w, wait)
 		return api.Errorf(http.StatusTooManyRequests, api.CodeRateLimited, "rate limit exceeded; retry in %d seconds", secs)
 	default:
 		return api.Errorf(http.StatusBadRequest, api.CodeTooManyItems, "the request holds more items than this server's rate limit ever allows at once; send fewer")

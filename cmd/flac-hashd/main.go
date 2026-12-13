@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -17,7 +18,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/CodeWithMa/flac-hash/internal/musicbrainz"
 	"github.com/CodeWithMa/flac-hash/internal/server"
+	"github.com/CodeWithMa/flac-hash/internal/signup"
 	"github.com/CodeWithMa/flac-hash/internal/store"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -172,6 +175,10 @@ const (
 	defaultLookupBurst = 2000
 	defaultSubmitRate  = 100
 	defaultSubmitBurst = 2000
+	defaultSignupRate  = 5
+	defaultSignupBurst = 5
+	minSignupSecret    = 32
+	userAgent          = "flac-hashd ( https://github.com/CodeWithMa/flac-hash )"
 )
 
 func serve(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
@@ -186,22 +193,34 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	clientIPHeader := c.String("client-ip-header", "", "trust this header, such as X-Forwarded-For, for the client address: its last entry, as a reverse proxy appends it; only set it behind a proxy that sets the header")
 	lookupTimeout := c.Duration("lookup-timeout", store.DefaultLookupTimeout, "longest a lookup may run in the database")
 	shutdownTimeout := c.Duration("shutdown-timeout", 30*time.Second, "longest to wait for requests in flight on SIGINT or SIGTERM")
+	publicURL := c.String("public-url", "", "the URL that browsers reach this server at, such as https://example.org; sign-up needs it")
+	musicbrainzURL := c.String("musicbrainz-url", musicbrainz.DefaultBaseURL, "the MusicBrainz server that signs people up")
+	clientID := c.String("musicbrainz-client-id", "", "the OAuth client ID of this server's MusicBrainz application; sign-up needs it")
+	clientSecret := c.String("musicbrainz-client-secret", "", "the OAuth client secret of this server's MusicBrainz application; sign-up needs it; prefer the environment variable")
+	signupSecret := c.String("signup-secret", "", fmt.Sprintf("at least %d random characters that key the hash of each MusicBrainz user ID; sign-up needs it; prefer the environment variable", minSignupSecret))
+	signupRate := c.Float64("signup-rate", defaultSignupRate, "sign-ups per hour per client address; 0 for no limit")
+	signupBurst := c.Float64("signup-burst", defaultSignupBurst, "sign-ups a client address may make at once")
 	if _, err := c.parse(args, getenv); err != nil {
 		return err
 	}
 	lookup := server.Limit{Rate: *lookupRate, Burst: *lookupBurst}
 	submit := server.Limit{Rate: *submitRate, Burst: *submitBurst}
+	signupLimit := server.Limit{Rate: *signupRate / 3600, Burst: *signupBurst}
 	for _, l := range []struct {
 		name  string
 		limit server.Limit
 		most  int
-	}{{"lookup", lookup, store.MaxLookupItems}, {"submit", submit, store.MaxGroupSize}} {
+	}{{"lookup", lookup, store.MaxLookupItems}, {"submit", submit, store.MaxGroupSize}, {"signup", signupLimit, 1}} {
 		if l.limit.Rate < 0 {
 			return fmt.Errorf("%w: -%s-rate must not be negative", errUsage, l.name)
 		}
 		if l.limit.Rate > 0 && l.limit.Burst < float64(l.most) {
 			return fmt.Errorf("%w: -%s-burst must be at least %d, the largest request", errUsage, l.name, l.most)
 		}
+	}
+	signupOn, err := signupEnabled(*clientID, *clientSecret, *signupSecret, *publicURL, *requireKey)
+	if err != nil {
+		return err
 	}
 
 	logger := slog.New(slog.NewJSONHandler(stderr, nil))
@@ -230,6 +249,20 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 			return err
 		}
 	}
+	if signupOn {
+		cfg.Signup = signup.New(signup.Config{
+			ClientID:       *clientID,
+			ClientSecret:   *clientSecret,
+			Secret:         *signupSecret,
+			PublicURL:      strings.TrimSuffix(*publicURL, "/"),
+			MusicBrainzURL: strings.TrimSuffix(*musicbrainzURL, "/"),
+			Store:          st,
+			HTTP:           &http.Client{Timeout: 10 * time.Second},
+			Logger:         logger,
+			UserAgent:      userAgent,
+		})
+		cfg.SignupLimit = signupLimit
+	}
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
@@ -245,7 +278,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
-	logger.Info("listening", "addr", ln.Addr().String(), "require_key", *requireKey)
+	logger.Info("listening", "addr", ln.Addr().String(), "require_key", *requireKey, "signup", signupOn)
 
 	select {
 	case err := <-served:
@@ -260,6 +293,38 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	}
 	logger.Info("stopped")
 	return nil
+}
+
+func signupEnabled(clientID, clientSecret, secret, publicURL string, requireKey bool) (bool, error) {
+	settings := []struct{ flag, value string }{
+		{"musicbrainz-client-id", clientID},
+		{"musicbrainz-client-secret", clientSecret},
+		{"signup-secret", secret},
+		{"public-url", publicURL},
+	}
+	var set, missing []string
+	for _, s := range settings {
+		if s.value == "" {
+			missing = append(missing, "-"+s.flag)
+		} else {
+			set = append(set, "-"+s.flag)
+		}
+	}
+	switch {
+	case len(set) == 0:
+		return false, nil
+	case len(missing) > 0:
+		return false, fmt.Errorf("%w: sign-up needs %s too, or none of %s", errUsage, strings.Join(missing, ", "), strings.Join(set, ", "))
+	case !requireKey:
+		return false, fmt.Errorf("%w: sign-up hands out API keys, so it needs -require-key", errUsage)
+	case len(secret) < minSignupSecret:
+		return false, fmt.Errorf("%w: -signup-secret must be at least %d characters", errUsage, minSignupSecret)
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "" {
+		return false, fmt.Errorf("%w: -public-url must be an http or https URL with no path, such as https://example.org", errUsage)
+	}
+	return true, nil
 }
 
 func healthcheck(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {

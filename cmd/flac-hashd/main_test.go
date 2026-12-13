@@ -244,6 +244,43 @@ func TestServeMigratesAndCanRunWithoutKeys(t *testing.T) {
 	}
 }
 
+const signupSecret = "0123456789abcdef0123456789abcdef"
+
+func signupEnv(secret string) map[string]string {
+	return map[string]string{
+		"FLAC_HASHD_MUSICBRAINZ_CLIENT_ID":     "id",
+		"FLAC_HASHD_MUSICBRAINZ_CLIENT_SECRET": "secret",
+		"FLAC_HASHD_SIGNUP_SECRET":             secret,
+	}
+}
+
+func TestServeOffersSignUpOnlyWhenConfigured(t *testing.T) {
+	t.Parallel()
+	url := pgtest.NewDatabase(t)
+	plain := startServe(t, url)
+	if status, _ := get(t, plain.base+"/signup"); status != http.StatusNotFound {
+		t.Errorf("GET /signup without sign-up settings: %d, want 404", status)
+	}
+
+	srv := startServe(t, url,
+		"-musicbrainz-client-id", "id", "-musicbrainz-client-secret", "secret", "-signup-secret", signupSecret,
+		"-public-url", "https://flac-hash.example/", "-musicbrainz-url", "http://musicbrainz.invalid")
+	if status, body := get(t, srv.base+"/signup"); status != http.StatusOK || !strings.Contains(body, "Sign in with MusicBrainz") {
+		t.Fatalf("GET /signup: %d %s", status, body)
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Post(srv.base+"/signup", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "http://musicbrainz.invalid/oauth2/authorize?") ||
+		!strings.Contains(loc, "redirect_uri=https%3A%2F%2Fflac-hash.example%2Fsignup%2Fcallback&") {
+		t.Fatalf("POST /signup: %d to %s", resp.StatusCode, loc)
+	}
+}
+
 func TestServeWithoutMigrationsFailsLookups(t *testing.T) {
 	t.Parallel()
 	url := pgtest.NewDatabase(t)
@@ -342,6 +379,12 @@ func TestConfiguration(t *testing.T) {
 		{[]string{"serve", "-database-url", url, "-lookup-burst", "10"}, nil, "-lookup-burst must be at least 1000"},
 		{[]string{"serve", "-database-url", url}, map[string]string{"FLAC_HASHD_SUBMIT_BURST": "999"}, "-submit-burst must be at least 1000"},
 		{[]string{"serve", "-database-url", url}, map[string]string{"FLAC_HASHD_REQUIRE_KEY": "maybe"}, "FLAC_HASHD_REQUIRE_KEY"},
+		{[]string{"serve", "-database-url", url, "-signup-secret", signupSecret}, nil, "sign-up needs -musicbrainz-client-id, -musicbrainz-client-secret, -public-url too"},
+		{[]string{"serve", "-database-url", url}, signupEnv(signupSecret), "sign-up needs -public-url too"},
+		{[]string{"serve", "-database-url", url, "-require-key=false", "-public-url", "https://flac-hash.example"}, signupEnv(signupSecret), "needs -require-key"},
+		{[]string{"serve", "-database-url", url, "-public-url", "https://flac-hash.example"}, signupEnv("short"), "-signup-secret must be at least 32"},
+		{[]string{"serve", "-database-url", url, "-public-url", "https://flac-hash.example/api"}, signupEnv(signupSecret), "-public-url must be"},
+		{[]string{"serve", "-database-url", url, "-signup-burst", "0"}, nil, "-signup-burst must be at least 1"},
 		{[]string{"submitter", "create", "-database-url", url}, nil, "-name is required"},
 		{[]string{"submitter", "disable", "-database-url", url, "x"}, nil, "not a submitter ID"},
 		{[]string{"submitter", "purge", "-database-url", url}, nil, "takes one submitter ID"},

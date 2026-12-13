@@ -196,6 +196,54 @@ func TestSubmitterKeys(t *testing.T) {
 	}
 }
 
+func TestSignUpFindsCreatesOrRotates(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	s, _ := newStore(t)
+	alice, bob := sha256.Sum256([]byte("alice")), sha256.Sum256([]byte("bob"))
+
+	first, firstKey, err := s.SignUp(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Authenticate(ctx, firstKey); err != nil || got != first {
+		t.Fatalf("Authenticate(first key) = %d, %v; want %d", got, err, first)
+	}
+
+	again, againKey, err := s.SignUp(ctx, alice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again != first || againKey == firstKey {
+		t.Fatalf("second SignUp = %d %q; want submitter %d with a new key", again, againKey, first)
+	}
+	if _, err := s.Authenticate(ctx, firstKey); !errors.Is(err, store.ErrUnauthorized) {
+		t.Errorf("rotated-out key error = %v, want ErrUnauthorized", err)
+	}
+	if got, err := s.Authenticate(ctx, againKey); err != nil || got != first {
+		t.Errorf("Authenticate(new key) = %d, %v; want %d", got, err, first)
+	}
+
+	other, _, err := s.SignUp(ctx, bob)
+	if err != nil || other == first {
+		t.Fatalf("SignUp(bob) = %d, %v; want a submitter other than %d", other, err, first)
+	}
+	operator := submitter(t, s, "operator")
+	if operator == first || operator == other {
+		t.Fatalf("operator-made submitter %d reused a signed-up one", operator)
+	}
+
+	if err := s.DisableSubmitter(ctx, first); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.SignUp(ctx, alice); !errors.Is(err, store.ErrDisabled) {
+		t.Errorf("SignUp of a disabled submitter error = %v, want ErrDisabled", err)
+	}
+	if _, err := s.Authenticate(ctx, againKey); !errors.Is(err, store.ErrUnauthorized) {
+		t.Errorf("disabled key after a refused SignUp error = %v, want ErrUnauthorized", err)
+	}
+}
+
 func TestAnonymousSubmitterIsOneSubmitterNoKeyReaches(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()

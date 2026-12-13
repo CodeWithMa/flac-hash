@@ -34,6 +34,7 @@ var (
 	ErrUnauthorized  = errors.New("unknown or disabled API key")
 	ErrNotFound      = errors.New("no such submitter")
 	ErrNotDisabled   = errors.New("submitter is not disabled")
+	ErrDisabled      = errors.New("submitter is disabled")
 	ErrLookupTimeout = errors.New("lookup timed out")
 )
 
@@ -94,16 +95,39 @@ func New(pool *pgxpool.Pool, opts Options) *Store {
 	return &Store{pool, cmp.Or(opts.LookupTimeout, DefaultLookupTimeout)}
 }
 
-func (s *Store) CreateSubmitter(ctx context.Context, name string) (SubmitterID, string, error) {
+func newKey() (key string, hash [32]byte) {
 	var raw [32]byte
 	_, _ = rand.Read(raw[:])
-	key := base64.RawURLEncoding.EncodeToString(raw[:])
-	hash := sha256.Sum256([]byte(key))
+	key = base64.RawURLEncoding.EncodeToString(raw[:])
+	return key, sha256.Sum256([]byte(key))
+}
+
+func (s *Store) CreateSubmitter(ctx context.Context, name string) (SubmitterID, string, error) {
+	key, hash := newKey()
 	var id SubmitterID
 	err := s.pool.QueryRow(ctx,
 		"INSERT INTO submitter (name, key_hash) VALUES ($1, $2) RETURNING id",
 		name, hash[:]).Scan(&id)
 	if err != nil {
+		return 0, "", err
+	}
+	return id, key, nil
+}
+
+const signUpSQL = `
+INSERT INTO submitter (name, key_hash, musicbrainz_key) VALUES ('musicbrainz', $1, $2)
+ON CONFLICT (musicbrainz_key) DO UPDATE SET key_hash = excluded.key_hash
+WHERE submitter.disabled_at IS NULL
+RETURNING id`
+
+func (s *Store) SignUp(ctx context.Context, musicbrainzKey [32]byte) (SubmitterID, string, error) {
+	key, hash := newKey()
+	var id SubmitterID
+	err := s.pool.QueryRow(ctx, signUpSQL, hash[:], musicbrainzKey[:]).Scan(&id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return 0, "", ErrDisabled
+	case err != nil:
 		return 0, "", err
 	}
 	return id, key, nil

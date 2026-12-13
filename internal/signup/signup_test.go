@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,7 @@ type fakeMusicBrainz struct {
 	issued         []string
 	tokenRequests  int
 	failRevoke     bool
+	idAsString     bool
 	revokeRequests int
 }
 
@@ -146,7 +148,11 @@ func (f *fakeMusicBrainz) userinfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"sub": fmt.Sprintf("user%d", user), "metabrainz_user_id": user})
+	var id any = user
+	if f.idAsString {
+		id = strconv.FormatInt(user, 10)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"sub": fmt.Sprintf("user%d", user), "metabrainz_user_id": id})
 }
 
 func (f *fakeMusicBrainz) revoke(w http.ResponseWriter, r *http.Request) {
@@ -485,6 +491,20 @@ func TestRevokeFailureStillShowsTheKey(t *testing.T) {
 	}
 	if !strings.Contains(h.logs.String(), `"level":"WARN","msg":"revoking the MusicBrainz token failed"`) {
 		t.Errorf("no warning about the failed revoke:\n%s", h.logs)
+	}
+}
+
+func TestUserIDAsJSONStringIsTheSameAccount(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	first := keyOf(t, h.signIn(42))
+	h.mb.idAsString = true
+	second := keyOf(t, h.signIn(42))
+	if got := h.submit(first, "a"); got != http.StatusUnauthorized {
+		t.Errorf("first key after signing in again with a string ID: %d, want 401", got)
+	}
+	if got := h.submit(second, "a"); got != http.StatusCreated {
+		t.Errorf("second key: %d, want 201", got)
 	}
 }
 

@@ -191,6 +191,15 @@ func (h *Handler) mac(payload string) string {
 
 type userID int64
 
+func (id *userID) UnmarshalJSON(b []byte) error {
+	n, err := strconv.ParseInt(strings.Trim(string(b), `"`), 10, 64)
+	if err != nil {
+		return fmt.Errorf("metabrainz_user_id %s is not a whole number", b)
+	}
+	*id = userID(n)
+	return nil
+}
+
 func (h *Handler) musicbrainzKey(id userID) [32]byte {
 	m := hmac.New(sha256.New, []byte(h.Secret))
 	m.Write(strconv.AppendInt(nil, int64(id), 10))
